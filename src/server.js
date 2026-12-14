@@ -30,6 +30,22 @@ function buildApp() {
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, region: config.region, service: 'meeting-bot-recall' }));
 
+  // --- Calendar V2 OAuth forwarder ---
+  // production_redirect_uri de Google OAuth (Calendar V2). Debe ser un 302
+  // que reenvía TODO el querystring VERBATIM al callback regional de Recall.
+  // NO parsear code/state: el navegador sigue el redirect y Recall hace el
+  // intercambio de token. Esto también hace pasar el probe de verificación.
+  const RECALL_GCAL_CALLBACK = `https://${config.region}.recall.ai/api/v1/calendar/google_oauth_callback/`;
+  const RECALL_MS_CALLBACK = `https://${config.region}.recall.ai/api/v1/calendar/ms_oauth_callback/`;
+  app.get('/calendar/google/callback', (req, res) => {
+    const qs = req.originalUrl.split('?')[1] || '';
+    res.redirect(302, `${RECALL_GCAL_CALLBACK}${qs ? '?' + qs : ''}`);
+  });
+  app.get('/calendar/microsoft/callback', (req, res) => {
+    const qs = req.originalUrl.split('?')[1] || '';
+    res.redirect(302, `${RECALL_MS_CALLBACK}${qs ? '?' + qs : ''}`);
+  });
+
   // UI mínima
   app.get('/', (_req, res) => {
     res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
