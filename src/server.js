@@ -37,14 +37,20 @@ function buildApp() {
   // intercambio de token. Esto también hace pasar el probe de verificación.
   const RECALL_GCAL_CALLBACK = `https://${config.region}.recall.ai/api/v1/calendar/google_oauth_callback/`;
   const RECALL_MS_CALLBACK = `https://${config.region}.recall.ai/api/v1/calendar/ms_oauth_callback/`;
-  app.get('/calendar/google/callback', (req, res) => {
+  // El probe de verificación del SETUP V2 va al callback interno regional.
+  const RECALL_SETUP_CALLBACK = `https://${config.region}.recall.ai/api/internal/calendar-integration/setup/oauth-callback/`;
+
+  // Enrutado: el probe de setup (recall_calendar_setup_probe) va al callback
+  // INTERNO del setup; el callback OAuth real del usuario (code/error) va al
+  // callback público del proveedor. En ambos casos: 302 con querystring verbatim.
+  function forward(req, res, providerCallback) {
     const qs = req.originalUrl.split('?')[1] || '';
-    res.redirect(302, `${RECALL_GCAL_CALLBACK}${qs ? '?' + qs : ''}`);
-  });
-  app.get('/calendar/microsoft/callback', (req, res) => {
-    const qs = req.originalUrl.split('?')[1] || '';
-    res.redirect(302, `${RECALL_MS_CALLBACK}${qs ? '?' + qs : ''}`);
-  });
+    const isProbe = /(^|[?&])recall_calendar_setup_probe=/.test(req.originalUrl);
+    const target = isProbe ? RECALL_SETUP_CALLBACK : providerCallback;
+    res.redirect(302, `${target}${qs ? '?' + qs : ''}`);
+  }
+  app.get('/calendar/google/callback', (req, res) => forward(req, res, RECALL_GCAL_CALLBACK));
+  app.get('/calendar/microsoft/callback', (req, res) => forward(req, res, RECALL_MS_CALLBACK));
 
   // UI mínima
   app.get('/', (_req, res) => {
