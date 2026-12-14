@@ -19,6 +19,7 @@ const { config } = require('./config');
 const recall = require('./recallClient');
 const store = require('./store');
 const { verifyWebhook } = require('./webhookVerify');
+const capture = require('./capture');
 
 function buildApp() {
   const app = express();
@@ -172,8 +173,14 @@ function handleEvent(eventType, event) {
       break;
     }
     case 'recording.done': {
-      // v1.11: tras recording.done se crea transcript async (recallai_async).
-      if (botId) store.updateBotStatus(botId, 'recording_done');
+      if (botId) {
+        store.updateBotStatus(botId, 'recording_done');
+        // Dispara captura propia: descargar media -> Whisper -> resumen -> store.
+        // Async (no bloquea el 2xx del webhook). En prod real iría a una cola.
+        capture.processFinishedMeeting(botId)
+          .then((r) => console.log(`[capture] reunión ${botId} procesada: ${r.transcriptChars} chars`))
+          .catch((e) => console.warn(`[capture] error procesando ${botId}: ${e.message}`));
+      }
       break;
     }
     case 'transcript.done': {
