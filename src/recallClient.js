@@ -1,0 +1,113 @@
+'use strict';
+
+// Cliente mínimo de la API REST de Recall.ai.
+// - Región consistente (us-west-2) vía config.apiBase.
+// - Maneja 429 (Retry-After) y 503/507 transitorios con backoff + jitter.
+// - No reintenta ciegamente create_bot tras pérdida de conexión ambigua:
+//   el llamador persiste la intención ANTES de crear y reconcilia.
+
+const { config } = require('./config');
+
+const MAX_RETRIES = 5;
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function backoffMs(attempt) {
+  const base = Math.min(1000 * 2 ** attempt, 15000);
+  const jitter = Math.floor(Math.random() * 400);
+  return base + jitter;
+}
+
+async function recallFetch(path, { method = 'GET', body, idempotent = true, headers = {} } = {}) {
+  const url = `${config.apiBase}${path}`;
+  const reqHeaders = {
+    'Authorization': `Token ${config.apiKey}`,
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+    // Fija la versión de API del workspace donde aplica
+    'X-Recall-Api-Version': config.apiVersion,
+    ...headers,
+  };
+
+  let lastErr;
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: reqHeaders,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch (err) {
+      // Error de red / conexión perdida.
+      lastErr = err;
+      // Para operaciones NO idempotentes (create), no reintentamos a ciegas.
+      if (!idempotent) {
+        const e = new Error(`Fallo de red en operación no idempotente ${method} ${path}: ${err.message}`);
+        e.ambiguous = true;
+        throw e;
+      }
+      await sleep(backoffMs(attempt));
+      continue;
+    }
+
+    if (res.status === 429) {
+      const ra = parseInt(res.headers.get('retry-after') || '0', 10);
+      await sleep(ra > 0 ? ra * 1000 : backoffMs(attempt));
+      continue;
+    }
+    if (res.status === 503 || res.status === 507) {
+      await sleep(backoffMs(attempt));
+      continue;
+    }
+
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+
+    if (!res.ok) {
+      const e = new Error(`Recall API ${method} ${path} -> ${res.status}: ${typeof data === 'string' ? data : JSON.stringify(data)}`);
+      e.status = res.status;
+      e.data = data;
+      throw e;
+    }
+    return data;
+  }
+  throw new Error(`Recall API ${method} ${path} agotó reintentos. Último error: ${lastErr ? lastErr.message : 'desconocido'}`);
+}
+
+// Crea un bot para una reunión (modelo scheduling: meeting_url + join_at opcional).
+// api_version v1.11 con recording_config + transcripción Recall nativa (recallai_async post-meeting).
+async function createBot({ meetingUrl, joinAt, botName, metadata }) {
+  const recording_config = {
+    transcript: {
+      provider: {
+        // Transcripción nativa de Recall, asíncrona post-reunión.
+        recallai_async: {},
+      },
+    },
+  };
+  const body = {
+    meeting_url: meetingUrl,
+    bot_name: botName || config.botName,
+    recording_config,
+  };
+  if (joinAt) body.join_at = joinAt; // ISO-8601; para "unirse ya" se omite
+  if (metadata) body.metadata = metadata;
+
+  // create_bot NO es idempotente -> idempotent:false (el server reconcilia por intención)
+  return recallFetch('/bot/', { method: 'POST', body, idempotent: false });
+}
+
+async function getBot(botId) {
+  return recallFetch(`/bot/${encodeURIComponent(botId)}/`, { method: 'GET' });
+}
+
+async function listBots(params = {}) {
+  const qs = new URLSearchParams(params).toString();
+  return recallFetch(`/bot/${qs ? `?${qs}` : ''}`, { method: 'GET' });
+}
+
+module.exports = { createBot, getBot, listBots, recallFetch };

@@ -13,3 +13,4 @@ package-lock.json
 # config local y grabaciones
 .env
 recordings/
+data/

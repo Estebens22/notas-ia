@@ -1,17 +1,24 @@
 {
   "name": "meeting-bot",
   "version": "1.0.0",
-  "description": "",
-  "main": "join.js",
+  "description": "Meeting Bot notetaker con Recall.ai (workspace Digiworld, us-west-2)",
+  "main": "src/server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node src/server.js",
+    "smoke": "node src/server.js --smoke",
+    "test": "node test/run.js"
   },
-  "keywords": [],
+  "keywords": [
+    "recall.ai",
+    "meeting-bot",
+    "digiworld"
+  ],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "dotenv": "^18.0.10",
+    "express": "^4.22.3",
     "puppeteer-core": "^25.17.0",
     "puppeteer-extra": "^3.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2"
