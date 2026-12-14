@@ -84,8 +84,8 @@ async function createBot({ meetingUrl, joinAt, botName, metadata }) {
   const recording_config = {
     transcript: {
       provider: {
-        // Transcripción nativa de Recall, asíncrona post-reunión.
-        recallai_async: {},
+        // Transcripción por captions de la reunión (nativa, sin proveedor externo).
+        meeting_captions: {},
       },
     },
   };
