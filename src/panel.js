@@ -90,16 +90,16 @@ function mountPanel(app) {
   });
 
   // Marcar/desmarcar accionable (checkbox persistente).
-  r.post('/api/action', auth.requireAuth, express.json(), (req, res) => {
+  r.post('/api/action', auth.requireAuth, express.json(), async (req, res) => {
     const { botId, actionId, done } = req.body || {};
-    const ok = store.toggleAction(botId, actionId, done);
+    const ok = await store.toggleAction(botId, actionId, done);
     res.json({ ok });
   });
 
-  r.get('/', auth.requireAuth, (req, res) => res.type('html').send(views.dashboard(req.user, listMeetings())));
-  r.get('/api/meetings', auth.requireAuth, (_req, res) => res.json(listMeetings()));
-  r.get('/r/:botId', auth.requireAuth, (req, res) => {
-    const m = getMeeting(req.params.botId);
+  r.get('/', auth.requireAuth, async (req, res) => res.type('html').send(views.dashboard(req.user, await listMeetings())));
+  r.get('/api/meetings', auth.requireAuth, async (_req, res) => res.json(await listMeetings()));
+  r.get('/r/:botId', auth.requireAuth, async (req, res) => {
+    const m = await getMeeting(req.params.botId);
     if (!m) return res.status(404).type('html').send(views.notFound(req.user));
     res.type('html').send(views.meetingDetail(req.user, m));
   });
