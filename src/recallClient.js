@@ -120,9 +120,14 @@ async function getTranscriptSegments(botId) {
   const sc = rec.media_shortcuts && rec.media_shortcuts.transcript;
   const tid = sc && sc.id;
   if (!tid) return [];
-  // Obtener el recurso transcript con los segmentos.
-  const data = await recallFetch(`/transcript/${encodeURIComponent(tid)}/`, { method: 'GET' });
-  const segments = (data && data.data && data.data.transcript) || data.transcript || data.segments || [];
+  // Paso 1: GET /transcript/{id}/ -> trae data.download_url
+  const meta = await recallFetch(`/transcript/${encodeURIComponent(tid)}/`, { method: 'GET' });
+  const dl = (meta && meta.data && meta.data.download_url) || meta.download_url;
+  if (!dl) return [];
+  // Paso 2: fetch del download_url -> array de segmentos (sin auth Recall, es S3 firmado)
+  const resp = await fetch(dl);
+  if (!resp.ok) return [];
+  const segments = await resp.json();
   // base absoluta = inicio de la grabación (primer segmento)
   let base = null;
   const turns = [];
