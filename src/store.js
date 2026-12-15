@@ -122,8 +122,32 @@ async function actionStats() {
   return out;
 }
 
+// Intención reciente para el mismo link (evita lanzar dos bots por doble clic). Solo lectura.
+async function findRecentIntent(meetingUrl, joinAt) {
+  const r = await query(`SELECT id, bot_id FROM intents
+    WHERE meeting_url=$1 AND bot_id IS NOT NULL AND status <> 'failed'
+      AND created_at > now() - interval '3 minutes' AND COALESCE(join_at, '') = COALESCE($2::text, '')
+    ORDER BY created_at DESC LIMIT 1`, [meetingUrl, joinAt || null]);
+  return r.rows[0] || null;
+}
+
+// Bots recientes para «En curso» en el panel (uniéndose, grabando, procesando o programados). Solo lectura.
+async function listLiveBots() {
+  const b = await query(`SELECT m.bot_id, m.status, m.created_at, m.processed_at,
+      (m.transcript IS NOT NULL AND m.transcript <> '') AS has_transcript, i.meeting_url, i.join_at
+    FROM meetings m
+    LEFT JOIN LATERAL (SELECT meeting_url, join_at FROM intents WHERE bot_id = m.bot_id ORDER BY created_at DESC LIMIT 1) i ON true
+    WHERE m.created_at > now() - interval '8 hours'
+       OR (CASE WHEN i.join_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}' THEN i.join_at::timestamptz END) > now() - interval '6 hours'
+    ORDER BY m.created_at DESC LIMIT 20`);
+  const f = await query(`SELECT meeting_url, join_at, created_at, error FROM intents
+    WHERE status = 'failed' AND bot_id IS NULL AND created_at > now() - interval '1 hour'
+    ORDER BY created_at DESC LIMIT 5`);
+  return { bots: b.rows, failed: f.rows };
+}
+
 module.exports = {
   saveIntent, getIntent, attachBotToIntent, markIntentFailed,
   alreadyProcessed, markProcessed, updateBotStatus, saveTranscript, getBotRecord,
-  toggleAction, listMeetings, getMeetingFull, actionStats,
+  toggleAction, listMeetings, getMeetingFull, actionStats, findRecentIntent, listLiveBots,
 };

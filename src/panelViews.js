@@ -416,6 +416,64 @@ mark.cur{outline:2px solid var(--accent)}
  .turn .av{width:28px;height:28px;font-size:10px}
 }
 
+/* unir el notetaker a una reunión */
+.join{margin-top:24px;padding:clamp(18px,3vw,28px);background:linear-gradient(135deg,var(--surface) 55%,color-mix(in srgb,var(--ai-soft) 75%,var(--surface)))}
+.join-head{display:flex;gap:14px;align-items:flex-start}
+.join-digi{flex:none}
+.join-digi .digi{width:56px;height:56px}
+.join-title{font-size:20px;line-height:1.25;font-weight:800;letter-spacing:-.02em}
+.join-sub{margin-top:4px;color:var(--muted);font-size:15px;max-width:640px}
+.join-form{margin-top:18px}
+.join-row{display:flex;gap:10px;align-items:stretch}
+.join-input{position:relative;flex:1;min-width:0}
+.join-input .ic{position:absolute;left:16px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.join-input .input{padding-left:48px}
+.join-row .btn{min-height:52px;flex:none;min-width:150px}
+.join-when{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{position:relative;display:inline-flex}
+.seg input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.seg span{display:inline-flex;align-items:center;min-height:40px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:700;background:var(--surface);color:var(--muted);box-shadow:inset 0 0 0 1.5px var(--line)}
+.seg input:checked + span{background:var(--ink);color:var(--bg);box-shadow:none}
+.seg input:focus-visible + span{outline:3px solid var(--focus);outline-offset:2px}
+.join-at{width:auto;min-height:40px;padding:6px 14px;font-size:14px;border-radius:999px}
+.join-msg{margin-top:10px;min-height:20px}
+.join-msg:empty{margin-top:0;min-height:0}
+.join-msg.err{color:var(--err);font-weight:700}
+.join-msg.ok{color:var(--ok);font-weight:700}
+.live{margin-top:4px}
+.live-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.live-item{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:var(--r-lg);background:var(--surface);border:1px solid var(--line)}
+.live-ic{flex:none;width:44px;height:44px;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;background:var(--sunk);color:var(--ink)}
+.live-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.live-title{font-size:15px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-url{margin-left:8px;font-size:13px;font-weight:600;color:var(--muted)}
+.live-status{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px;font-weight:700;color:var(--muted)}
+.live-ago{font-weight:600;color:var(--muted)}
+.live-ago::before{content:"· "}
+.tone-accent .live-ic{background:var(--chip)}
+.tone-ai .live-ic{background:var(--ai-soft)}
+.tone-ok .live-ic{background:var(--ok-soft)}.tone-ok .live-status{color:var(--ok)}
+.tone-err .live-ic,.tone-rec .live-ic{background:var(--err-soft);color:var(--err)}.tone-err .live-status,.tone-rec .live-status{color:var(--err)}
+.tone-warn{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
+.tone-warn .live-ic{background:var(--chip);color:var(--accent-ink)}.tone-warn .live-status{color:var(--accent-ink)}
+.tone-mute{opacity:.8}
+.rec-dot{width:9px;height:9px;border-radius:50%;background:var(--err);animation:blink 1.2s ease-in-out infinite}
+.pulse .live-ic{animation:pulse 1.6s ease-in-out infinite}
+@keyframes blink{50%{opacity:.25}}
+@keyframes pulse{50%{transform:scale(.9)}}
+@media (max-width:599px){
+ .join-row{flex-direction:column}
+ .join-row .btn{width:100%}
+ .join-digi .digi{width:44px;height:44px}
+ .join-title{font-size:18px}
+ .live-url{display:block;margin-left:0;overflow:hidden;text-overflow:ellipsis}
+ .live-item{align-items:flex-start;flex-wrap:wrap}
+ .live-body{flex-basis:calc(100% - 58px)}
+ .live-ago{display:block;width:100%;font-size:13px}
+ .live-ago::before{content:none}
+ .live-item .btn{margin-left:58px}
+}
+
 /* aviso flotante */
 .toast{position:fixed;left:50%;bottom:24px;z-index:70;transform:translate(-50%,20px);opacity:0;display:flex;align-items:center;gap:8px;padding:12px 18px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:700;box-shadow:var(--shadow);transition:opacity .2s,transform .25s;pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
@@ -620,7 +678,155 @@ function meetingCard(m) {
    </a></li>`;
 }
 
-function dashboard(user, meetings) {
+// ── unir el notetaker a una reunión ────────────────────────────────────────
+function shortUrl(url) {
+  try { const u = new URL(url); const t = u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/$/, ''); return t.length > 52 ? t.slice(0, 51) + '…' : t; }
+  catch (_) { return ''; }
+}
+function agoLabel(d, now = Date.now()) {
+  const m = Math.round((now - d.getTime()) / 60000);
+  if (m < 1) return 'ahora';
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `hace ${h} h` : shortDate(d);
+}
+function whenLabel(d, now = new Date()) {
+  const k = dayKey(d);
+  const day = k === dayKey(now) ? 'hoy' : k === dayKey(new Date(now.getTime() + 864e5)) ? 'mañana'
+    : fmt(d, { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+  return `${day}, ${timeOf(d)}`;
+}
+// Estado del bot para la sección «En curso» (a partir del status de Recall guardado por los webhooks).
+function liveState(x, now = Date.now()) {
+  const st = String(x.status || '').toLowerCase().replace(/^bot\./, '');
+  const created = toDate(x.createdAt);
+  const join = toDate(x.joinAt);
+  const age = created ? now - created.getTime() : 0;
+  if (x.hasTranscript) {
+    const p = toDate(x.processedAt);
+    return { key: 'ready', label: 'Lista', tone: 'ok', icon: 'listo', active: false, hide: !!p && now - p.getTime() > 20 * 60e3 };
+  }
+  if (x.failed) return { key: 'failed', label: x.ambiguous ? 'Recall no confirmó si el bot se creó' : 'No se pudo lanzar el bot', tone: 'err', icon: 'alerta', active: false, hide: age > 60 * 60e3 };
+  if (/^(fatal|recording_permission_denied|failed|analysis_failed|media_expired)$/.test(st)) {
+    const label = st === 'recording_permission_denied' ? 'No le dieron permiso para grabar' : 'No pudo entrar a la reunión';
+    return { key: 'failed', label, tone: 'err', icon: 'alerta', active: false, hide: age > 2 * 3600e3 };
+  }
+  if (join && join.getTime() > now + 60e3 && /^(created|ready|scheduled|)$/.test(st)) {
+    return { key: 'scheduled', label: `Programado · ${whenLabel(join, new Date(now))}`, tone: 'ai', icon: 'calendario', active: join.getTime() - now < 15 * 60e3, hide: false };
+  }
+  if (st === 'in_waiting_room') return { key: 'waiting', label: 'En sala de espera: admítelo en la reunión', tone: 'warn', icon: 'alerta', active: true, hide: false };
+  if (st === 'in_call_recording' || st === 'recording_permission_allowed') return { key: 'rec', label: 'Grabando', tone: 'rec', icon: 'voz', active: true, hide: false };
+  if (st === 'in_call_not_recording') return { key: 'incall', label: 'En la reunión, esperando para grabar', tone: 'ai', icon: 'videollamada', active: true, hide: false };
+  if (/^(call_ended|done|recording_done|listo|analysis_done|procesando)$/.test(st)) {
+    if (age > 3 * 3600e3) return { key: 'empty', label: 'Terminó sin transcripción', tone: 'mute', icon: 'info', active: false, hide: age > 6 * 3600e3 };
+    return { key: 'processing', label: 'Procesando la transcripción y el resumen', tone: 'ai', icon: 'reloj', active: true, hide: false };
+  }
+  if (age > 2 * 3600e3) return { key: 'stale', label: 'Sin noticias del bot', tone: 'mute', icon: 'info', active: false, hide: age > 6 * 3600e3 };
+  return { key: 'joining', label: 'Entrando a la reunión…', tone: 'accent', icon: 'videollamada', active: true, hide: false };
+}
+const LIVE_ORDER = { waiting: 0, rec: 1, incall: 2, joining: 3, processing: 4, scheduled: 5, ready: 6, failed: 7, stale: 8, empty: 9 };
+function liveItem(x, s) {
+  const created = toDate(x.createdAt);
+  const ref = s.key === 'ready' ? (toDate(x.processedAt) || created) : created;
+  const meta = s.key === 'scheduled' || !ref ? '' : agoLabel(ref);
+  const url = x.url ? shortUrl(x.url) : '';
+  return `<li class="live-item tone-${s.tone}${s.key === 'joining' ? ' pulse' : ''}" data-state="${s.key}">
+   <span class="live-ic">${ic(s.icon, 22)}</span>
+   <span class="live-body">
+    <span class="live-title">${esc(x.platform || 'Reunión')}${url ? `<span class="live-url">${esc(url)}</span>` : ''}</span>
+    <span class="live-status">${s.key === 'rec' ? '<i class="rec-dot" aria-hidden="true"></i>' : ''}${esc(s.label)}${meta ? `<span class="live-ago">${esc(meta)}</span>` : ''}</span>
+   </span>${s.key === 'ready' && x.botId ? `<a class="btn btn-ghost btn-sm" href="/panel/r/${encodeURIComponent(x.botId)}">Ver reunión</a>` : ''}
+  </li>`;
+}
+function liveIsActive(x) { return liveState(x).active; }
+function liveSection(items) {
+  const now = Date.now();
+  const rows = (Array.isArray(items) ? items : []).map((x) => ({ x, s: liveState(x, now) })).filter((r) => !r.s.hide)
+    .sort((a, b) => (LIVE_ORDER[a.s.key] - LIVE_ORDER[b.s.key])
+      || (a.s.key === 'scheduled' ? (toDate(a.x.joinAt) - toDate(b.x.joinAt)) : (toDate(b.x.createdAt) - toDate(a.x.createdAt))));
+  const active = rows.filter((r) => r.s.active).length;
+  return `<section class="live" data-live data-active="${active}" aria-label="Reuniones en curso"${rows.length ? '' : ' hidden'}>
+   <h2 class="group">En curso</h2>
+   <ul class="live-list">${rows.map((r) => liveItem(r.x, r.s)).join('')}</ul>
+  </section>`;
+}
+function joinCard() {
+  return `<section class="card join" id="unir" aria-labelledby="h-join">
+   <div class="join-head">
+    <span class="join-digi" aria-hidden="true">${DIGI.escucha}</span>
+    <div><h2 class="join-title" id="h-join">Suma a Notas IA a una reunión</h2>
+     <p class="join-sub">Pega el link de Google Meet, Zoom, Teams o Webex. El notetaker entra, graba y te deja aquí la transcripción, el resumen y los accionables.</p></div>
+   </div>
+   <form class="join-form" data-join novalidate>
+    <div class="join-row">
+     <div class="join-input">${ic('videollamada', 20)}<label class="sr-only" for="join-url">Link de la reunión</label>
+      <input class="input" id="join-url" name="meeting_url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://meet.google.com/abc-defg-hij" aria-describedby="join-msg"></div>
+     <button class="btn btn-primary" type="submit"><span class="spin" aria-hidden="true"></span><span class="btn-label">Unir ahora</span></button>
+    </div>
+    <div class="join-when" role="radiogroup" aria-label="Cuándo entra el bot">
+     <label class="seg"><input type="radio" name="when" value="now" checked><span>Ahora</span></label>
+     <label class="seg"><input type="radio" name="when" value="later"><span>Programar</span></label>
+     <input class="input join-at" type="datetime-local" name="join_at" aria-label="Fecha y hora en que entra el bot" hidden>
+    </div>
+    <p class="hint join-msg" id="join-msg" data-join-msg role="status" aria-live="polite"></p>
+   </form>
+  </section>`;
+}
+const JOIN_JS = String.raw`<script>
+(function(){
+ var f=document.querySelector('[data-join]');if(!f)return;
+ var url=f.querySelector('#join-url'),at=f.querySelector('.join-at'),msg=f.querySelector('[data-join-msg]'),btn=f.querySelector('[type=submit]'),lab=btn.querySelector('.btn-label');
+ var HOSTS=/(^|\.)(meet\.google\.com|zoom\.us|zoom\.com|zoomgov\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|goto\.com|gotomeeting\.com|gotomeet\.me)$/i;
+ function say(t,k){msg.textContent=t||'';msg.className='hint join-msg'+(k?' '+k:'');}
+ function when(){var r=f.querySelector('input[name=when]:checked');return r?r.value:'now';}
+ function pad(n){return (n<10?'0':'')+n;}
+ function local(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());}
+ function sync(){var later=when()==='later';at.hidden=!later;lab.textContent=later?'Programar':'Unir ahora';at.min=local(new Date());
+  if(later&&!at.value){var d=new Date(Date.now()+30*60000);d.setMinutes(d.getMinutes()<30?30:60,0,0);at.value=local(d);}}
+ f.querySelectorAll('input[name=when]').forEach(function(r){r.addEventListener('change',function(){sync();if(when()==='later')at.focus();});});
+ function valid(v){var m=String(v||'').match(/https?:\/\/[^\s<>"']+/i),s=m?m[0]:String(v||'').trim();if(!/^https?:\/\//i.test(s))s='https://'+s;
+  try{var u=new URL(s);return HOSTS.test(u.hostname)&&u.pathname.length>1;}catch(e){return false;}}
+ url.addEventListener('input',function(){if(/\berr\b/.test(msg.className))say('');});
+ f.addEventListener('submit',function(e){e.preventDefault();if(btn.disabled)return;
+  var v=url.value.trim();
+  if(!v){say('Pega el link de la reunión.','err');url.focus();return;}
+  if(!valid(v)){say('Ese link no parece de Google Meet, Zoom, Teams o Webex.','err');url.focus();return;}
+  var body={meeting_url:v};
+  if(when()==='later'){var d=at.value?new Date(at.value):null;
+   if(!d||isNaN(d)){say('Elige la fecha y la hora.','err');at.focus();return;}
+   if(d.getTime()<Date.now()-60000){say('Esa hora ya pasó.','err');at.focus();return;}
+   body.join_at=d.toISOString();}
+  btn.disabled=true;btn.classList.add('is-busy');say('');
+  fetch('/panel/api/bots',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+   .then(function(r){if(r.redirected||r.status===401){var x=new Error('auth');x.auth=1;throw x;}return r.json();})
+   .then(function(j){if(!j||!j.ok){say((j&&j.error)||'No se pudo lanzar el bot. Intenta de nuevo.','err');if(window.dwLive)window.dwLive();return;}
+    if(j.duplicate)say('Notas IA ya va en camino a esa reunión.','ok');
+    else if(j.scheduled){say('Listo: Notas IA quedó programado.','ok');dwToast('Bot programado');}
+    else{say('Listo: Notas IA va en camino. Si hay sala de espera, admítelo.','ok');dwToast('Notas IA va en camino');}
+    url.value='';if(window.dwLive)window.dwLive();})
+   .catch(function(x){if(x&&x.auth){say('Tu sesión expiró. Vuelve a ingresar.','err');setTimeout(function(){location.href='/panel/login';},1600);}
+    else say('No se pudo conectar con el panel. Intenta de nuevo.','err');})
+   .then(function(){btn.disabled=false;btn.classList.remove('is-busy');});
+ });
+ sync();
+})();
+(function(){
+ var box=document.querySelector('[data-live]');if(!box)return;
+ var t=null,busy=false;
+ function next(){clearTimeout(t);if(+box.dataset.active>0&&!document.hidden)t=setTimeout(load,8000);}
+ function load(){if(busy)return;busy=true;
+  fetch('/panel/api/live',{headers:{accept:'application/json'}})
+   .then(function(r){if(r.status===401){box.dataset.active='0';throw 0;}if(!r.ok)throw 0;return r.json();})
+   .then(function(j){var tmp=document.createElement('div');tmp.innerHTML=j.html;var nb=tmp.firstElementChild;if(!nb)return;
+    if(box.innerHTML!==nb.innerHTML)box.innerHTML=nb.innerHTML;box.dataset.active=nb.dataset.active;box.hidden=nb.hasAttribute('hidden');})
+   .catch(function(){}).then(function(){busy=false;next();});}
+ window.dwLive=load;
+ document.addEventListener('visibilitychange',function(){if(!document.hidden&&+box.dataset.active>0)load();});
+ next();
+})();
+</script>`;
+
+function dashboard(user, meetings, live) {
   const list = Array.isArray(meetings) ? meetings : [];
   const infos = list.map(meetingInfo);
   const n = { all: list.length, summary: infos.filter((x) => x.hasSummary).length, video: list.filter((m) => m.hasVideo).length, pending: infos.reduce((a, x) => a + x.pending, 0), withPending: infos.filter((x) => x.pending).length };
@@ -639,6 +845,8 @@ function dashboard(user, meetings) {
   <div class="page">
    <section class="hello"><div><p class="eyebrow">Reuniones</p><h1 class="h1">Hola, ${esc(firstName(user))}<span class="hi-digi" aria-hidden="true">${DIGI.hola}</span></h1>
     <p class="lead">Tus reuniones grabadas, transcritas y resumidas con IA. Abre una para ver el video, el resumen y los accionables.</p></div></section>
+   ${joinCard()}
+   ${liveSection(live)}
    <section class="stats" aria-label="Resumen de tus reuniones">
     <div class="stat">${ic('videollamada', 24)}<b>${nf.format(n.all)}</b><span>reuniones</span></div>
     <div class="stat">${ic('chispa-ia', 24)}<b>${nf.format(n.summary)}</b><span>con resumen</span></div>
@@ -661,9 +869,11 @@ function dashboard(user, meetings) {
   </div>` : `
   <div class="page">
    <section class="hello"><div><p class="eyebrow">Reuniones</p><h1 class="h1">Hola, ${esc(firstName(user))}<span class="hi-digi" aria-hidden="true">${DIGI.hola}</span></h1></div></section>
-   <div class="card empty">${DIGI.escucha}
+   ${joinCard()}
+   ${liveSection(live)}
+   <div class="card empty">${DIGI.listo}
     <h2>Aún no hay reuniones</h2>
-    <p>Cuando el bot «Notas IA» grabe una reunión, aquí vas a ver el video, la transcripción por hablante, el resumen con IA y los accionables.</p>
+    <p>Pega arriba el link de tu próxima reunión. Cuando Notas IA la grabe, aquí vas a ver el video, la transcripción por hablante, el resumen con IA y los accionables.</p>
    </div>
   </div>`;
 
@@ -679,7 +889,7 @@ function dashboard(user, meetings) {
  document.addEventListener('keydown',function(e){if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus();}});
 })();
 </script>` : '';
-  return shell({ title: 'Mis reuniones', body, user, scripts: js });
+  return shell({ title: 'Mis reuniones', body, user, scripts: js + JOIN_JS });
 }
 
 // ── detalle de una reunión ─────────────────────────────────────────────────
@@ -846,4 +1056,4 @@ function serverError(user) {
   return shell({ title: 'Algo salió mal', body, user });
 }
 
-module.exports = { login, forgot, reset, resetDone, dashboard, meetingDetail, notFound, serverError };
+module.exports = { login, forgot, reset, resetDone, dashboard, meetingDetail, notFound, serverError, liveSection, liveIsActive };

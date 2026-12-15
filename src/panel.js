@@ -21,6 +21,9 @@ const store = require('./store');
 const { config } = require('./config');
 
 const views = require('./panelViews');
+const crypto = require('crypto');
+const recall = require('./recallClient');
+const { normalizeMeetingUrl, platformOf } = require('./meetingLinks');
 
 const PUBLIC = config.publicBaseUrl || 'https://recall-webhook.digiworld.com.co';
 
@@ -52,6 +55,25 @@ function safe(label, fn, onError) {
     if (req.originalUrl.includes('/api/')) return res.status(500).json({ ok: false, error: 'error interno' });
     res.status(500).type('html').send(views.serverError ? views.serverError(req.user) : 'Error interno');
   });
+}
+
+// Solo aceptar el POST de lanzar bots desde el propio panel (defensa extra contra CSRF).
+function sameOrigin(req) {
+  const o = req.headers.origin;
+  if (!o) return true;
+  let host;
+  try { host = new URL(o).host; } catch (_) { return false; }
+  let pub = '';
+  try { pub = new URL(PUBLIC).host; } catch (_) { /* sin URL pública */ }
+  return [req.headers.host, req.headers['x-forwarded-host'], pub].filter(Boolean).includes(host);
+}
+// Límite anti-errores: máximo 8 bots por usuario cada 10 minutos.
+const launches = new Map();
+function allowLaunch(who) {
+  const now = Date.now();
+  const arr = (launches.get(who) || []).filter((t) => now - t < 10 * 60e3);
+  if (arr.length >= 8) { launches.set(who, arr); return false; }
+  arr.push(now); launches.set(who, arr); return true;
 }
 
 function mountPanel(app) {
@@ -107,7 +129,49 @@ function mountPanel(app) {
     res.json({ ok });
   }));
 
-  r.get('/', auth.requireAuth, safe('dashboard', async (req, res) => res.type('html').send(views.dashboard(req.user, await listMeetings()))));
+  // Unir el notetaker a una reunión desde el panel (misma lógica que POST /api/bots, pero con la sesión del panel).
+  r.post('/api/bots', auth.requireAuth, express.json(), safe('api/bots', async (req, res) => {
+    if (!sameOrigin(req)) return res.status(403).json({ ok: false, error: 'Origen no permitido.' });
+    const link = normalizeMeetingUrl(req.body && req.body.meeting_url);
+    if (!link) return res.status(400).json({ ok: false, error: 'Ese link no parece de Google Meet, Zoom, Teams o Webex.' });
+    let joinAt = null;
+    const rawAt = req.body && req.body.join_at;
+    if (rawAt) {
+      const d = new Date(rawAt);
+      if (isNaN(d)) return res.status(400).json({ ok: false, error: 'La fecha programada no es válida.' });
+      if (d.getTime() < Date.now() - 2 * 60e3) return res.status(400).json({ ok: false, error: 'Esa hora ya pasó.' });
+      if (d.getTime() > Date.now() + 60 * 864e5) return res.status(400).json({ ok: false, error: 'Programa con máximo 60 días de anticipación.' });
+      if (d.getTime() > Date.now() + 2 * 60e3) joinAt = d.toISOString(); // a menos de 2 minutos: entra ya
+    }
+    const dup = await store.findRecentIntent(link.url, joinAt);
+    if (dup) return res.json({ ok: true, duplicate: true, bot_id: dup.bot_id, scheduled: !!joinAt });
+    if (!allowLaunch((req.user && req.user.email) || 'panel')) {
+      return res.status(429).json({ ok: false, error: 'Lanzaste varios bots seguidos. Espera unos minutos.' });
+    }
+    const intentId = crypto.randomUUID();
+    await store.saveIntent(intentId, { meetingUrl: link.url, joinAt });
+    try {
+      const bot = await recall.createBot({ meetingUrl: link.url, joinAt: joinAt || undefined, metadata: { intent_id: intentId, source: 'panel' } });
+      await store.attachBotToIntent(intentId, bot.id);
+      return res.status(201).json({ ok: true, bot_id: bot.id, scheduled: !!joinAt, platform: link.platform });
+    } catch (err) {
+      await store.markIntentFailed(intentId, err.message).catch(() => {});
+      console.error('[panel] crear bot:', err.message);
+      if (err.ambiguous) return res.status(502).json({ ok: false, error: 'Se cortó la conexión con Recall y no sabemos si el bot se creó. Revisa «En curso» antes de reintentar.' });
+      if (err.status && err.status < 500) return res.status(400).json({ ok: false, error: 'Recall rechazó ese link. Revisa que la reunión exista e intenta de nuevo.' });
+      return res.status(502).json({ ok: false, error: 'Recall no respondió. Intenta de nuevo en un momento.' });
+    }
+  }));
+  // Estado en vivo de los bots (sección «En curso» del tablero).
+  r.get('/api/live', auth.requireAuth, safe('api/live', async (_req, res) => {
+    const items = await listLive();
+    res.json({ html: views.liveSection(items), active: items.filter(views.liveIsActive).length });
+  }));
+
+  r.get('/', auth.requireAuth, safe('dashboard', async (req, res) => {
+    const [meetings, live] = await Promise.all([listMeetings(), listLive().catch((e) => { console.error('[panel] en curso:', e.message); return []; })]);
+    res.type('html').send(views.dashboard(req.user, meetings, live));
+  }));
   r.get('/api/meetings', auth.requireAuth, safe('api/meetings', async (_req, res) => res.json(await listMeetings())));
   r.get('/r/:botId', auth.requireAuth, safe('detalle', async (req, res) => {
     const m = await getMeeting(req.params.botId);
@@ -154,6 +218,19 @@ async function listMeetings() {
     actionsTotal: (stats[m.botId] || {}).total || 0,
     actionsPending: (stats[m.botId] || {}).pending || 0,
   }));
+}
+// Bots uniéndose, grabando, procesando o programados (para «En curso»).
+function isoOrNull(v) { if (!v) return null; const d = new Date(v); return isNaN(d) ? null : d.toISOString(); }
+function platformFromUrl(u) { try { return platformOf(new URL(u).hostname); } catch (_) { return ''; } }
+async function listLive() {
+  if (!store.listLiveBots) return [];
+  const { bots, failed } = await store.listLiveBots();
+  return bots.map((b) => ({
+    botId: b.bot_id, status: b.status, createdAt: isoOrNull(b.created_at), processedAt: isoOrNull(b.processed_at),
+    joinAt: b.join_at || null, hasTranscript: !!b.has_transcript, url: b.meeting_url || '', platform: platformFromUrl(b.meeting_url),
+  })).concat(failed.map((f) => ({
+    failed: true, ambiguous: /fallo de red|ambig/i.test(f.error || ''), status: 'failed', createdAt: isoOrNull(f.created_at), joinAt: f.join_at || null, url: f.meeting_url || '', platform: platformFromUrl(f.meeting_url),
+  })));
 }
 async function getMeeting(botId) {
   const m = await store.getMeetingFull(botId);
