@@ -13,6 +13,7 @@
 
 const express = require('express');
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 
 const { config } = require('./config');
@@ -52,6 +53,24 @@ function buildApp() {
   app.use(express.json());
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, region: config.region, service: 'meeting-bot-recall' }));
+
+  // Íconos de la marca: los mismos archivos de digiworld.com.co (favicon, Apple y PWA), públicos.
+  const ICON_FILES = {
+    '/favicon.ico': ['favicon.ico', 'image/x-icon'],
+    '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+    '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
+    '/icon-192.png': ['icon-192.png', 'image/png'],
+    '/icon-512.png': ['icon-512.png', 'image/png'],
+  };
+  for (const [route, [file, type]] of Object.entries(ICON_FILES)) {
+    app.get(route, (_req, res) => {
+      const f = path.join(__dirname, '..', 'public', file);
+      if (!fs.existsSync(f)) return res.status(404).end();
+      res.setHeader('Content-Type', type);
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+      fs.createReadStream(f).pipe(res);
+    });
+  }
 
   // Panel web "Reuniones Digiworld" (auth + brand).
   mountPanel(app);

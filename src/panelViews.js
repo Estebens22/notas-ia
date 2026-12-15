@@ -41,8 +41,6 @@ function dMark(size = 26) {
   return `<svg class="dmark" width="${size}" height="${size}" viewBox="0 0 ${D_W} ${D_H}" aria-hidden="true" focusable="false">`
     + `<path class="dm-a" d="${D_PATHS[0]}"/><path class="dm-b" d="${D_PATHS[1]}"/><path class="dm-g" d="${D_PATHS[2]}"/></svg>`;
 }
-const FAVICON = 'data:image/svg+xml,' + encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${D_W} ${D_H}"><path fill="#FF7A1F" d="${D_PATHS[0]}"/><path fill="#8B73FF" d="${D_PATHS[1]}"/><path fill="#FF7A1F" d="${D_PATHS[2]}"/></svg>`);
 function ic(name, size = 20, cls = '') {
   return `<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
 }
@@ -511,7 +509,9 @@ function shell({ title, body, user = null, auth = false, scripts = '' }) {
 <meta name="theme-color" content="#FFF8F2" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#34333A" media="(prefers-color-scheme: dark)">
 <title>${esc(title)} · Reuniones digiworld</title>
-<link rel="icon" href="${FAVICON}">
+<link rel="icon" href="/favicon.ico?v=2" sizes="any">
+<link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>${CSS}</style>

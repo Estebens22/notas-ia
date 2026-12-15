@@ -7,6 +7,8 @@ models/*.bin
 *.log
 *-transcript*.txt
 *.png
+# los íconos y la marca del panel sí van al repo
+!public/*.png
 .DS_Store
 package-lock.json
 
