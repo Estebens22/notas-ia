@@ -87,11 +87,28 @@ function mountPanel(app) {
     if (!m) return res.status(404).type('html').send(views.notFound(req.user));
     res.type('html').send(views.meetingDetail(req.user, m));
   });
-  // Servir el video local de una reunión (auth).
+  // Servir el video local de una reunión (auth) con soporte de HTTP Range
+  // (imprescindible para que reproduzca en navegadores, sobre todo móvil/Safari).
   r.get('/media/:botId/video.mp4', auth.requireAuth, (req, res) => {
-    const f = path.join(config.recDir || path.join(__dirname, '..', 'data', 'recordings'), req.params.botId, 'video.mp4');
+    const f = path.join(__dirname, '..', 'data', 'recordings', req.params.botId, 'video.mp4');
     if (!fs.existsSync(f)) return res.status(404).end();
-    res.type('video/mp4'); fs.createReadStream(f).pipe(res);
+    const stat = fs.statSync(f);
+    const total = stat.size;
+    const range = req.headers.range;
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', 'video/mp4');
+    if (range) {
+      const m = /bytes=(\d*)-(\d*)/.exec(range);
+      const start = m && m[1] ? parseInt(m[1], 10) : 0;
+      const end = m && m[2] ? parseInt(m[2], 10) : total - 1;
+      if (start >= total || end >= total) { res.status(416).setHeader('Content-Range', `bytes */${total}`); return res.end(); }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', end - start + 1);
+      return fs.createReadStream(f, { start, end }).pipe(res);
+    }
+    res.setHeader('Content-Length', total);
+    fs.createReadStream(f).pipe(res);
   });
 
   app.use('/panel', r);
