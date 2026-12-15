@@ -403,6 +403,8 @@ mark.cur{outline:2px solid var(--accent)}
 }
 @media (max-width:599px){
  .me-name{display:none}
+ .me .btn{width:40px;padding:0}
+ .me .btn span{display:none}
  .logo-name{font-size:18px}
  .mcard{padding:14px;gap:12px;align-items:flex-start}
  .mic{width:44px;height:44px;border-radius:14px}
@@ -474,6 +476,9 @@ mark.cur{outline:2px solid var(--accent)}
  .live-item .btn{margin-left:58px}
 }
 
+/* cambiar contraseña */
+.pw-card{max-width:480px;margin:16px auto 0;padding:clamp(20px,4vw,32px)}
+
 /* aviso flotante */
 .toast{position:fixed;left:50%;bottom:24px;z-index:70;transform:translate(-50%,20px);opacity:0;display:flex;align-items:center;gap:8px;padding:12px 18px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:700;box-shadow:var(--shadow);transition:opacity .2s,transform .25s;pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
@@ -494,7 +499,8 @@ function shell({ title, body, user = null, auth = false, scripts = '' }) {
   ${logo()}
   <div class="me">
    ${user ? `<span class="avatar" aria-hidden="true">${esc(initials(user.name))}</span><span class="me-name">${esc(user.name || '')}</span>` : ''}
-   <a class="btn btn-ghost btn-sm" href="/panel/logout">${ic('externo', 18)}<span>Salir</span></a>
+   <a class="btn btn-ghost btn-sm" href="/panel/password" aria-label="Cambiar contraseña">${ic('seguridad', 18)}<span>Contraseña</span></a>
+   <a class="btn btn-ghost btn-sm" href="/panel/logout" aria-label="Salir">${ic('externo', 18)}<span>Salir</span></a>
   </div>
  </div></header>`;
   return `<!doctype html><html lang="es"><head>
@@ -544,8 +550,8 @@ const AUTH_JS = `<script>
  document.querySelectorAll('input[type=password]').forEach(function(i){var c=i.closest('.field').querySelector('.caps');function f(e){if(e.getModifierState)c.hidden=!e.getModifierState('CapsLock');}i.addEventListener('keydown',f);i.addEventListener('keyup',f);i.addEventListener('blur',function(){c.hidden=true;});});
  var meter=document.querySelector('[data-meter]');
  if(meter){var pw=document.getElementById(meter.dataset.meter),bar=meter.querySelector('i'),lab=document.querySelector('[data-meter-label]');
-  pw.addEventListener('input',function(){var v=pw.value,s=0;if(v.length>=6)s++;if(v.length>=10)s++;if(/[A-ZÁÉÍÓÚÑ]/.test(v)&&/[a-záéíóúñ]/.test(v))s++;if(/\\d/.test(v)&&/[^\\w\\s]/.test(v))s++;
-   var c=['var(--err)','var(--err)','var(--accent)','var(--ok)','var(--ok)'][s],t=['Muy corta','Débil','Aceptable','Buena','Fuerte'][s];bar.style.width=(v?Math.max(s,1)*25:0)+'%';bar.style.background=c;lab.textContent=v?t:'Mínimo 6 caracteres';});}
+  pw.addEventListener('input',function(){var v=pw.value,s=0;if(v.length>=10)s++;if(v.length>=14)s++;if(/[A-ZÁÉÍÓÚÑ]/.test(v)&&/[a-záéíóúñ]/.test(v))s++;if(/\\d/.test(v)&&/[^\\w\\s]/.test(v))s++;
+   var c=['var(--err)','var(--err)','var(--accent)','var(--ok)','var(--ok)'][s],t=['Muy corta','Débil','Aceptable','Buena','Fuerte'][s];bar.style.width=(v?Math.max(s,1)*25:0)+'%';bar.style.background=c;lab.textContent=v?t:'Mínimo 10 caracteres';});}
  document.querySelectorAll('form[data-busy]').forEach(function(f){f.addEventListener('submit',function(e){
   if(f.password2&&f.password.value!==f.password2.value){e.preventDefault();var m=f.querySelector('[data-mismatch]');m.hidden=false;f.password2.focus();return;}
   var b=f.querySelector('[type=submit]'),l=b.querySelector('.btn-label');l.dataset.label=l.dataset.label||l.textContent;b.disabled=true;b.classList.add('is-busy');l.textContent=f.dataset.busy;});});
@@ -623,13 +629,13 @@ function reset(token, err) {
   }
   return authShell('Nueva contraseña', `
   <h1 class="auth-title">Crea una nueva contraseña</h1>
-  <p class="auth-sub">Usa al menos 6 caracteres. Mejor si son 10 o más, con mayúsculas, números y símbolos.</p>
+  <p class="auth-sub">Usa al menos 10 caracteres. Mejor si mezclas mayúsculas, números y símbolos.</p>
   ${alertBox('err', err)}
   <form class="auth-form" method="post" action="/panel/reset" data-busy="Guardando…">
    <input type="hidden" name="token" value="${esc(token)}">
-   ${pwField({ id: 'password', name: 'password', label: 'Nueva contraseña', autocomplete: 'new-password', minlength: 6, extra: 'autofocus aria-describedby="pw-meter-label"',
-     after: '<div class="meter" data-meter="password" style="margin-top:6px"><i></i></div><p class="hint" id="pw-meter-label" data-meter-label>Mínimo 6 caracteres</p>' })}
-   ${pwField({ id: 'password2', name: 'password2', label: 'Repítela', autocomplete: 'new-password', minlength: 6,
+   ${pwField({ id: 'password', name: 'password', label: 'Nueva contraseña', autocomplete: 'new-password', minlength: 10, extra: 'autofocus aria-describedby="pw-meter-label"',
+     after: '<div class="meter" data-meter="password" style="margin-top:6px"><i></i></div><p class="hint" id="pw-meter-label" data-meter-label>Mínimo 10 caracteres</p>' })}
+   ${pwField({ id: 'password2', name: 'password2', label: 'Repítela', autocomplete: 'new-password', minlength: 10,
      after: `<p class="hint warn" data-mismatch hidden role="alert">${ic('alerta', 16)}Las contraseñas no coinciden.</p>` })}
    ${submitBtn('Guardar contraseña')}
   </form>`);
@@ -1047,6 +1053,32 @@ function notFound(user) {
   return shell({ title: 'Reunión no encontrada', body, user });
 }
 
+function changePassword(user, err, ok) {
+  const inner = ok
+    ? `<div class="state">
+    <span class="state-ic ok">${ic('seguridad', 32)}</span>
+    <h1 class="auth-title">Contraseña cambiada</h1>
+    <p class="auth-sub" style="margin-top:0">Listo. Cerramos las demás sesiones abiertas; esta sigue activa.</p>
+    <a class="btn btn-dark btn-block" href="/panel" style="margin-top:12px">Volver a mis reuniones</a>
+   </div>`
+    : `<h1 class="auth-title">Cambia tu contraseña</h1>
+  <p class="auth-sub">Usa al menos 10 caracteres. Al guardarla se cierran las demás sesiones abiertas.</p>
+  ${alertBox('err', err)}
+  <form class="auth-form" method="post" action="/panel/password" data-busy="Guardando…">
+   ${pwField({ id: 'current', name: 'current', label: 'Contraseña actual', autocomplete: 'current-password', extra: 'autofocus' })}
+   ${pwField({ id: 'password', name: 'password', label: 'Nueva contraseña', autocomplete: 'new-password', minlength: 10, extra: 'aria-describedby="pw-meter-label"',
+     after: '<div class="meter" data-meter="password" style="margin-top:6px"><i></i></div><p class="hint" id="pw-meter-label" data-meter-label>Mínimo 10 caracteres</p>' })}
+   ${pwField({ id: 'password2', name: 'password2', label: 'Repítela', autocomplete: 'new-password', minlength: 10,
+     after: `<p class="hint warn" data-mismatch hidden role="alert">${ic('alerta', 16)}Las contraseñas no coinciden.</p>` })}
+   ${submitBtn('Guardar contraseña')}
+  </form>`;
+  const body = `<div class="page">
+  <nav class="crumbs" aria-label="Ruta"><a href="/panel">${ic('flecha', 18, 'flip')}Mis reuniones</a></nav>
+  <div class="card pw-card">${inner}</div>
+ </div>`;
+  return shell({ title: 'Cambiar contraseña', body, user, scripts: AUTH_JS });
+}
+
 function serverError(user) {
   const body = `<div class="page"><div class="card empty">${DIGI.ups}
    <h2>No pudimos cargar esta página</h2>
@@ -1056,4 +1088,4 @@ function serverError(user) {
   return shell({ title: 'Algo salió mal', body, user });
 }
 
-module.exports = { login, forgot, reset, resetDone, dashboard, meetingDetail, notFound, serverError, liveSection, liveIsActive };
+module.exports = { login, forgot, reset, resetDone, dashboard, meetingDetail, notFound, serverError, liveSection, liveIsActive, changePassword };

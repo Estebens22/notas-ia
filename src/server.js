@@ -2,10 +2,10 @@
 
 // Backend del Meeting Bot (Recall.ai) para Digiworld.
 // Rutas:
-//   GET  /                     -> UI mínima para pegar un link y lanzar bot
+//   GET  /                     -> redirige al panel (los bots se lanzan desde /panel o con clave)
 //   GET  /healthz              -> salud
-//   POST /api/bots             -> crea un bot para un meeting_url (flujo scheduling)
-//   GET  /api/bots/:id         -> estado del bot + transcript si existe
+//   POST /api/bots             -> crea un bot (exige BOTS_API_KEY en x-api-key o Authorization: Bearer)
+//   GET  /api/bots/:id         -> estado del bot (exige BOTS_API_KEY)
 //   POST /webhooks/recall      -> webhook de Recall (verificado con cuerpo crudo)
 //
 // Modo smoke: `node src/server.js --smoke` construye el app, ejerce los
@@ -22,8 +22,29 @@ const { verifyWebhook } = require('./webhookVerify');
 const capture = require('./capture');
 const { mountPanel } = require('./panel');
 
+// /api/bots exige la clave BOTS_API_KEY (cabecera x-api-key o Authorization: Bearer). Sin clave configurada, queda cerrada.
+function requireApiKey(req, res, next) {
+  const expected = process.env.BOTS_API_KEY || '';
+  if (expected.length < 32) return res.status(503).json({ error: 'API deshabilitada: falta configurar BOTS_API_KEY' });
+  const given = String(req.headers['x-api-key'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '');
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  if (!given || !crypto.timingSafeEqual(a, b)) return res.status(401).json({ error: 'no autorizado' });
+  return next();
+}
+
 function buildApp() {
   const app = express();
+  app.disable('x-powered-by');
+  // Cabeceras de seguridad para todas las respuestas.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
 
   // Para el webhook necesitamos el cuerpo CRUDO exacto -> raw en esa ruta.
   app.use('/webhooks/recall', express.raw({ type: '*/*' }));
@@ -34,6 +55,9 @@ function buildApp() {
 
   // Panel web "Reuniones Digiworld" (auth + brand).
   mountPanel(app);
+
+  // La raíz ya no ofrece una página pública para lanzar bots: lleva al panel (con login).
+  app.get('/', (_req, res) => res.redirect(302, '/panel'));
 
   // --- Calendar V2 OAuth forwarder ---
   // production_redirect_uri de Google OAuth (Calendar V2). Debe ser un 302
@@ -57,36 +81,8 @@ function buildApp() {
   app.get('/calendar/google/callback', (req, res) => forward(req, res, RECALL_GCAL_CALLBACK));
   app.get('/calendar/microsoft/callback', (req, res) => forward(req, res, RECALL_MS_CALLBACK));
 
-  // UI mínima
-  app.get('/', (_req, res) => {
-    res.type('html').send(`<!doctype html><html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Notas IA · Lanzar bot</title>
-<style>body{font-family:system-ui;max-width:560px;margin:3rem auto;padding:0 1rem}
-input,button{font-size:1rem;padding:.6rem;width:100%;box-sizing:border-box;margin:.4rem 0}
-button{background:#111;color:#fff;border:0;border-radius:8px;cursor:pointer}
-#out{white-space:pre-wrap;background:#f4f4f4;padding:1rem;border-radius:8px;margin-top:1rem}</style>
-</head><body>
-<h2>🎙️ Notas IA — lanzar bot</h2>
-<p>Pega el link de la reunión (Meet / Zoom / Teams) y lanza el bot.</p>
-<input id="url" placeholder="https://meet.google.com/xxx-xxxx-xxx" />
-<button onclick="go()">Lanzar bot</button>
-<div id="out"></div>
-<script>
-async function go(){
-  const url=document.getElementById('url').value.trim();
-  const out=document.getElementById('out'); out.textContent='Lanzando...';
-  try{
-    const r=await fetch('/api/bots',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({meeting_url:url})});
-    const j=await r.json();
-    out.textContent = r.ok ? 'Bot creado ✅\\n'+JSON.stringify(j,null,2) : 'Error: '+JSON.stringify(j,null,2);
-  }catch(e){ out.textContent='Error: '+e.message; }
-}
-</script></body></html>`);
-  });
-
   // Crear bot: persistir intención ANTES de llamar a Recall (reconciliación).
-  app.post('/api/bots', async (req, res) => {
+  app.post('/api/bots', requireApiKey, async (req, res) => {
     const meetingUrl = (req.body && (req.body.meeting_url || req.body.meetingUrl) || '').trim();
     const joinAt = req.body && (req.body.join_at || req.body.joinAt);
     if (!meetingUrl || !/^https?:\/\//i.test(meetingUrl)) {
@@ -114,7 +110,7 @@ async function go(){
     }
   });
 
-  app.get('/api/bots/:id', async (req, res) => {
+  app.get('/api/bots/:id', requireApiKey, async (req, res) => {
     const botId = req.params.id;
     const rec = await store.getBotRecord(botId);
     try {
@@ -157,6 +153,15 @@ async function go(){
       // el error queda logueado. (Ajustable según política.)
     }
     return res.status(200).json({ ok: true });
+  });
+
+  // Errores no controlados: respuesta genérica, sin detalles internos.
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    console.error('[server] error no controlado:', err && err.message);
+    if (res.headersSent) return;
+    const status = err && err.status >= 400 && err.status < 500 ? err.status : 500;
+    res.status(status).type('text').send(status === 500 ? 'Error interno' : 'Solicitud inválida');
   });
 
   return app;
@@ -212,8 +217,11 @@ async function smoke() {
   let r = await request(app, 'GET', '/healthz');
   check('GET /healthz -> 200', r.status === 200 && r.json.ok === true);
 
-  // 2) create bot con URL inválida -> 400
+  // 2) create bot sin clave -> 401; con clave y URL inválida -> 400
+  if ((process.env.BOTS_API_KEY || '').length < 32) process.env.BOTS_API_KEY = 'smoke-'.padEnd(40, 'x');
   r = await request(app, 'POST', '/api/bots', { body: { meeting_url: 'no-es-url' } });
+  check('POST /api/bots sin clave -> 401', r.status === 401);
+  r = await request(app, 'POST', '/api/bots', { body: { meeting_url: 'no-es-url' }, headers: { 'x-api-key': process.env.BOTS_API_KEY } });
   check('POST /api/bots url inválida -> 400', r.status === 400);
 
   // 3) webhook sin firma -> 401
@@ -252,8 +260,9 @@ if (require.main === module) {
     smoke();
   } else {
     const app = buildApp();
-    app.listen(config.port, () => {
-      console.log(`Meeting Bot (Recall ${config.region}) escuchando en :${config.port}`);
+    const host = process.env.HOST || '0.0.0.0';
+    app.listen(config.port, host, () => {
+      console.log(`Meeting Bot (Recall ${config.region}) escuchando en ${host}:${config.port}`);
       console.log(`Webhook público: ${config.publicBaseUrl}/webhooks/recall`);
     });
   }

@@ -27,22 +27,58 @@ const { normalizeMeetingUrl, platformOf } = require('./meetingLinks');
 
 const PUBLIC = config.publicBaseUrl || 'https://recall-webhook.digiworld.com.co';
 
-// Envío de correo para reset: usa `mail` del sistema o un script SMTP si está.
+// Envío de correo para reset con `mail` del sistema, sin pasar por la shell. Si no hay mailer, deja el link en el log.
 function sendResetEmail(to, link) {
   return new Promise((resolve) => {
-    // Intenta con sendmail/mail local; si no hay, loguea el link (dev).
     const body = `Hola,\n\nPara restablecer tu contraseña del panel Reuniones Digiworld, abre este enlace (válido 1 hora):\n\n${link}\n\nSi no fuiste tú, ignora este correo.\n\n— Digiworld`;
-    const p = spawn('sh', ['-c', `printf '%s' ${JSON.stringify(body)} | mail -s "Restablecer contraseña · Reuniones Digiworld" ${JSON.stringify(to)}`]);
-    p.on('error', () => { console.log(`[panel] (sin mailer) reset link para ${to}: ${link}`); resolve(false); });
-    p.on('close', (code) => { if (code !== 0) console.log(`[panel] (mail fallo) reset link para ${to}: ${link}`); resolve(code === 0); });
+    let done = false;
+    const end = (ok, why) => { if (done) return; done = true; if (!ok) console.log(`[panel] (${why}) reset link para ${to}: ${link}`); resolve(ok); };
+    if (!/^(?!-)[^\s@'"`$;|&<>\\]+@[^\s@'"`$;|&<>\\]+$/.test(to)) return end(false, 'correo inválido');
+    let p;
+    try { p = spawn('mail', ['-s', 'Restablecer contraseña · Reuniones Digiworld', to], { stdio: ['pipe', 'ignore', 'ignore'] }); } catch (_) { return end(false, 'sin mailer'); }
+    p.on('error', () => end(false, 'sin mailer'));
+    p.on('close', (code) => end(code === 0, 'mail falló'));
+    p.stdin.on('error', () => {});
+    p.stdin.end(body);
   });
 }
+
+// Límite de intentos en memoria: por IP y por correo, ventana de 15 minutos.
+const WINDOW_MS = 15 * 60e3;
+const attempts = new Map();
+function recent(k) {
+  const now = Date.now();
+  const a = (attempts.get(k) || []).filter((t) => now - t < WINDOW_MS);
+  if (a.length) attempts.set(k, a); else attempts.delete(k);
+  return a;
+}
+function limited(k, max) { return recent(k).length >= max; }
+function hit(k) { if (attempts.size > 20000) attempts.clear(); const a = recent(k); a.push(Date.now()); attempts.set(k, a); }
+function forget(k) { attempts.delete(k); }
+function clientIp(req) {
+  return String(req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0] || (req.socket && req.socket.remoteAddress) || '').trim().slice(0, 64);
+}
+function pause(ms) { return new Promise((r) => setTimeout(r, ms)); }
+const MIN_PW = 10;
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const DUMMY_HASH = '00000000000000000000000000000000:' + '0'.repeat(128);
+function sessionCookie(token) { return `panel_token=${token}; HttpOnly; Path=/; Max-Age=${86400 * 7}; SameSite=Lax; Secure`; }
+// Política de contenido del panel: solo recursos propios (más Google Fonts); nada de iframes ni formularios externos.
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+  + "font-src https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; "
+  + "base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 // Cookie parser mínimo (sin dependencia).
 function cookieParser(req, _res, next) {
   const raw = req.headers.cookie || '';
   req.cookies = {};
-  raw.split(';').forEach((c) => { const i = c.indexOf('='); if (i > -1) req.cookies[c.slice(0, i).trim()] = decodeURIComponent(c.slice(i + 1).trim()); });
+  raw.split(';').forEach((c) => {
+    const i = c.indexOf('=');
+    if (i < 0) return;
+    let v = c.slice(i + 1).trim();
+    try { v = decodeURIComponent(v); } catch (_) { /* cookie mal formada: se usa tal cual */ }
+    req.cookies[c.slice(0, i).trim()] = v;
+  });
   next();
 }
 
@@ -79,25 +115,44 @@ function allowLaunch(who) {
 function mountPanel(app) {
   app.use(cookieParser);
   const r = express.Router();
-  r.use(express.urlencoded({ extended: true }));
+  r.use(express.urlencoded({ extended: false, limit: '20kb' }));
+  // Nada del panel se guarda en cachés; CSP estricta para las páginas.
+  r.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', CSP);
+    next();
+  });
 
   r.get('/login', (req, res) => res.type('html').send(views.login()));
   r.post('/login', safe('login', async (req, res) => {
     const { email, password } = req.body || {};
-    const user = await auth.getUser(email);
-    if (!user || !auth.verifyPassword(password || '', user.password)) {
-      return res.type('html').send(views.login('Correo o contraseña incorrectos.'));
+    const key = String(email || '').toLowerCase().trim().slice(0, 200);
+    const ipKey = 'login:ip:' + clientIp(req);
+    const mailKey = 'login:mail:' + key;
+    if (limited(ipKey, 5) || limited(mailKey, 10)) {
+      return res.status(429).type('html').send(views.login('Demasiados intentos. Espera 15 minutos e intenta de nuevo.'));
     }
-    const token = auth.signToken({ email: user.email, name: user.name });
-    res.setHeader('Set-Cookie', `panel_token=${token}; HttpOnly; Path=/; Max-Age=${86400 * 7}; SameSite=Lax; Secure`);
+    const user = key ? await auth.getUser(key) : null;
+    const ok = auth.verifyPassword(String(password || ''), user ? user.password : DUMMY_HASH) && !!user;
+    if (!ok) {
+      hit(ipKey); hit(mailKey);
+      await pause(400);
+      return res.status(401).type('html').send(views.login('Correo o contraseña incorrectos.'));
+    }
+    forget(mailKey);
+    const token = auth.signToken({ email: user.email, name: user.name, pwf: auth.pwFingerprint(user.password) });
+    res.setHeader('Set-Cookie', sessionCookie(token));
     res.redirect('/panel');
   }, (_req, res) => res.status(500).type('html').send(views.login('No pudimos validar tu acceso. Intenta de nuevo en un momento.'))));
-  r.get('/logout', (_req, res) => { res.setHeader('Set-Cookie', 'panel_token=; HttpOnly; Path=/; Max-Age=0'); res.redirect('/panel/login'); });
+  r.get('/logout', (_req, res) => { res.setHeader('Set-Cookie', 'panel_token=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax; Secure'); res.redirect('/panel/login'); });
 
   r.get('/forgot', (_req, res) => res.type('html').send(views.forgot()));
   r.post('/forgot', safe('forgot', async (req, res) => {
-    const email = (req.body && req.body.email) || '';
-    const token = await auth.createResetToken(email);
+    const ipKey = 'forgot:ip:' + clientIp(req);
+    if (limited(ipKey, 5)) return res.status(429).type('html').send(views.forgot('Demasiadas solicitudes. Espera 15 minutos e intenta de nuevo.'));
+    hit(ipKey);
+    const email = String((req.body && req.body.email) || '').toLowerCase().trim().slice(0, 200);
+    const token = email ? await auth.createResetToken(email) : null;
     if (token) await sendResetEmail(email, `${PUBLIC}/panel/reset?token=${token}`);
     // Respuesta idéntica exista o no (no filtra usuarios).
     res.type('html').send(views.forgot(null, 'Si el correo existe, te enviamos un enlace para restablecer la contraseña.'));
@@ -105,10 +160,13 @@ function mountPanel(app) {
 
   r.get('/reset', (req, res) => res.type('html').send(views.reset(req.query.token || '')));
   r.post('/reset', safe('reset', async (req, res) => {
-    const { token, password } = req.body || {};
-    if (!password || password.length < 6) return res.type('html').send(views.reset(token, 'La contraseña debe tener al menos 6 caracteres.'));
-    const ok = await auth.consumeResetToken(token, password);
-    if (!ok) return res.type('html').send(views.reset(token, 'El enlace expiró o no es válido. Solicita uno nuevo.'));
+    const token = String((req.body && req.body.token) || '').slice(0, 200);
+    const password = String((req.body && req.body.password) || '');
+    const ipKey = 'reset:ip:' + clientIp(req);
+    if (limited(ipKey, 10)) return res.status(429).type('html').send(views.reset(token, 'Demasiados intentos. Espera 15 minutos e intenta de nuevo.'));
+    if (password.length < MIN_PW) return res.status(400).type('html').send(views.reset(token, `La contraseña debe tener al menos ${MIN_PW} caracteres.`));
+    const ok = token ? await auth.consumeResetToken(token, password) : false;
+    if (!ok) { hit(ipKey); return res.status(400).type('html').send(views.reset(token, 'El enlace expiró o no es válido. Solicita uno nuevo.')); }
     res.type('html').send(views.resetDone());
   }, (req, res) => res.status(500).type('html').send(views.reset((req.body && req.body.token) || '', 'No pudimos guardar la contraseña. Intenta de nuevo en un momento.'))));
 
@@ -122,10 +180,32 @@ function mountPanel(app) {
     fs.createReadStream(f).pipe(res);
   });
 
+  // Cambiar la contraseña con sesión iniciada (cierra las demás sesiones).
+  r.get('/password', auth.requireAuth, (req, res) => res.type('html').send(views.changePassword(req.user)));
+  r.post('/password', auth.requireAuth, safe('password', async (req, res) => {
+    const key = 'pw:' + req.user.email;
+    if (limited(key, 5)) return res.status(429).type('html').send(views.changePassword(req.user, 'Demasiados intentos. Espera 15 minutos e intenta de nuevo.'));
+    const current = String((req.body && req.body.current) || '');
+    const password = String((req.body && req.body.password) || '');
+    const user = await auth.getUser(req.user.email);
+    if (!user || !auth.verifyPassword(current, user.password)) {
+      hit(key); await pause(400);
+      return res.status(400).type('html').send(views.changePassword(req.user, 'La contraseña actual no es correcta.'));
+    }
+    if (password.length < MIN_PW) return res.status(400).type('html').send(views.changePassword(req.user, `La nueva contraseña debe tener al menos ${MIN_PW} caracteres.`));
+    if (auth.verifyPassword(password, user.password)) return res.status(400).type('html').send(views.changePassword(req.user, 'La nueva contraseña debe ser distinta de la actual.'));
+    await auth.setPassword(user.email, password);
+    forget(key);
+    const fresh = await auth.getUser(user.email);
+    res.setHeader('Set-Cookie', sessionCookie(auth.signToken({ email: fresh.email, name: fresh.name, pwf: auth.pwFingerprint(fresh.password) })));
+    res.type('html').send(views.changePassword(req.user, null, true));
+  }, (req, res) => res.status(500).type('html').send(views.changePassword(req.user, 'No pudimos guardar la contraseña. Intenta de nuevo en un momento.'))));
+
   // Marcar/desmarcar accionable (checkbox persistente).
   r.post('/api/action', auth.requireAuth, express.json(), safe('api/action', async (req, res) => {
     const { botId, actionId, done } = req.body || {};
-    const ok = await store.toggleAction(botId, actionId, done);
+    if (!ID_RE.test(String(botId || '')) || !ID_RE.test(String(actionId || ''))) return res.status(400).json({ ok: false });
+    const ok = await store.toggleAction(botId, actionId, done === true);
     res.json({ ok });
   }));
 
@@ -174,6 +254,7 @@ function mountPanel(app) {
   }));
   r.get('/api/meetings', auth.requireAuth, safe('api/meetings', async (_req, res) => res.json(await listMeetings())));
   r.get('/r/:botId', auth.requireAuth, safe('detalle', async (req, res) => {
+    if (!ID_RE.test(req.params.botId)) return res.status(404).type('html').send(views.notFound(req.user));
     const m = await getMeeting(req.params.botId);
     if (!m) return res.status(404).type('html').send(views.notFound(req.user));
     res.type('html').send(views.meetingDetail(req.user, m));
@@ -181,6 +262,7 @@ function mountPanel(app) {
   // Servir el video local de una reunión (auth) con soporte de HTTP Range
   // (imprescindible para que reproduzca en navegadores, sobre todo móvil/Safari).
   r.get('/media/:botId/video.mp4', auth.requireAuth, (req, res) => {
+    if (!ID_RE.test(req.params.botId)) return res.status(404).end();
     const f = path.join(__dirname, '..', 'data', 'recordings', req.params.botId, 'video.mp4');
     if (!fs.existsSync(f)) return res.status(404).end();
     const stat = fs.statSync(f);
