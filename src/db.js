@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_meetings_created ON meetings(created_at);
 
 let ready = null;
 function init() {
-  if (!ready) ready = pool.query(SCHEMA).then(() => true).catch((e) => { console.error('[pg] schema init:', e.message); throw e; });
+  if (!ready) ready = pool.query(SCHEMA).then(() => true).catch((e) => { console.error('[pg] schema init:', e.message); ready = null; throw e; }); // si falla, reintenta en la próxima consulta
   return ready;
 }
 

@@ -104,18 +104,26 @@ async function getMeetingFull(botId) {
   const mr = await query('SELECT * FROM meetings WHERE bot_id=$1', [botId]);
   const m = mr.rows[0];
   if (!m) return null;
-  const ar = await query('SELECT id, text, done FROM actions WHERE bot_id=$1 ORDER BY position', [botId]);
+  const ar = await query('SELECT id, text, done, done_at FROM actions WHERE bot_id=$1 ORDER BY position', [botId]);
   return {
     botId: m.bot_id,
     at: (m.processed_at || m.created_at) ? new Date(m.processed_at || m.created_at).toISOString() : null,
     transcript: m.transcript || '',
     summary: m.summary || '',
-    actions: ar.rows.map((a) => ({ id: a.id, text: a.text, done: !!a.done })),
+    actions: ar.rows.map((a) => ({ id: a.id, text: a.text, done: !!a.done, doneAt: a.done_at ? new Date(a.done_at).toISOString() : null })),
   };
+}
+
+// Conteo de accionables por reunión (para el tablero del panel). Solo lectura.
+async function actionStats() {
+  const r = await query('SELECT bot_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE NOT done) AS pending FROM actions GROUP BY bot_id');
+  const out = {};
+  r.rows.forEach((x) => { out[x.bot_id] = { total: Number(x.total) || 0, pending: Number(x.pending) || 0 }; });
+  return out;
 }
 
 module.exports = {
   saveIntent, getIntent, attachBotToIntent, markIntentFailed,
   alreadyProcessed, markProcessed, updateBotStatus, saveTranscript, getBotRecord,
-  toggleAction, listMeetings, getMeetingFull,
+  toggleAction, listMeetings, getMeetingFull, actionStats,
 };

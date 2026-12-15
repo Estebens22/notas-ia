@@ -54,13 +54,19 @@ function logo(href = '/panel') {
 function inlineMd(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'); }
 function isUnavailable(s) { const t = String(s || '').trim(); return !t || /^\(.*\)$/s.test(t); }
 function parseSummary(text) {
-  const out = { topic: '', sections: [], unavailable: isUnavailable(text), reason: '' };
+  const out = { topic: '', heading: '', sections: [], unavailable: isUnavailable(text), reason: '' };
   if (out.unavailable) { out.reason = String(text || '').trim().replace(/^\(|\)$/g, ''); return out; }
   let cur = null;
+  let first = true;
   const push = () => { if (cur && (cur.items.length || cur.paras.length)) out.sections.push(cur); };
   for (const raw of String(text).split('\n')) {
     const ln = raw.trim();
-    if (!ln) continue;
+    if (!ln || /^([-*_])(\s*\1){2,}$/.test(ln)) continue;
+    const md = ln.match(/^#{1,2}\s+(.+?)\s*#*$/);
+    if (first && md && !/:\s*$/.test(md[1]) && !/^(resumen|summary|notas|minuta|acta)\b/i.test(md[1].replace(/\*\*/g, ''))) {
+      out.heading = md[1].replace(/\*\*/g, '').trim(); first = false; continue;
+    }
+    first = false;
     const h = ln.match(/^(?:#{1,4}\s*)?\*\*(.+?):?\*\*:?\s*(.*)$/) || ln.match(/^#{1,4}\s+(.+?):?\s*$/);
     if (h) {
       const title = h[1].replace(/:$/, '').trim();
@@ -77,10 +83,10 @@ function parseSummary(text) {
   push();
   return out;
 }
-function summaryPlain(text) { return String(text || '').replace(/\*\*/g, '').trim(); }
+function summaryPlain(text) { return String(text || '').replace(/\*\*/g, '').replace(/^#{1,6}\s*/gm, '').trim(); }
 function sectionIcon(title) {
   const t = title.toLowerCase();
-  if (/decisi/.test(t)) return 'listo';
+  if (/decisi|acuerdo|cierre|conclusi/.test(t)) return 'listo';
   if (/tarea|pr[oó]ximo|pendiente|acci/.test(t)) return 'tareas';
   if (/riesgo|alerta/.test(t)) return 'alerta';
   if (/punto|clave|resumen|insight/.test(t)) return 'idea';
@@ -121,7 +127,7 @@ function meetingInfo(m) {
   const raw = String(m.summary || '').trim();
   // Estado: con resumen · en proceso (aún no llega) · sin resumen (falló) · sin voz.
   const state = !s.unavailable ? 'summary' : (words === 0 || /sin voz/i.test(raw)) ? 'silent' : raw ? 'nosummary' : 'processing';
-  return { d, s, words, total, pending, state, title: s.topic || fallback, hasSummary: state === 'summary' };
+  return { d, s, words, total, pending, state, title: s.topic || s.heading || fallback, hasSummary: state === 'summary' };
 }
 
 // ── piezas compartidas ─────────────────────────────────────────────────────
@@ -831,4 +837,13 @@ function notFound(user) {
   return shell({ title: 'Reunión no encontrada', body, user });
 }
 
-module.exports = { login, forgot, reset, resetDone, dashboard, meetingDetail, notFound };
+function serverError(user) {
+  const body = `<div class="page"><div class="card empty">${DIGI.ups}
+   <h2>No pudimos cargar esta página</h2>
+   <p>Tuvimos un problema para leer tus reuniones. Intenta de nuevo en un momento.</p>
+   <button type="button" class="btn btn-dark" onclick="location.reload()">Reintentar</button>
+  </div></div>`;
+  return shell({ title: 'Algo salió mal', body, user });
+}
+
+module.exports = { login, forgot, reset, resetDone, dashboard, meetingDetail, notFound, serverError };
