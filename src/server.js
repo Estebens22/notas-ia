@@ -20,6 +20,7 @@ const recall = require('./recallClient');
 const store = require('./store');
 const { verifyWebhook } = require('./webhookVerify');
 const capture = require('./capture');
+const { mountPanel } = require('./panel');
 
 function buildApp() {
   const app = express();
@@ -30,6 +31,9 @@ function buildApp() {
   app.use(express.json());
 
   app.get('/healthz', (_req, res) => res.json({ ok: true, region: config.region, service: 'meeting-bot-recall' }));
+
+  // Panel web "Reuniones Digiworld" (auth + brand).
+  mountPanel(app);
 
   // --- Calendar V2 OAuth forwarder ---
   // production_redirect_uri de Google OAuth (Calendar V2). Debe ser un 302

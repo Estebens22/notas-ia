@@ -104,5 +104,5 @@ function getBotRecord(botId) {
 module.exports = {
   saveIntent, getIntent, attachBotToIntent, markIntentFailed,
   alreadyProcessed, markProcessed, updateBotStatus, saveTranscript, getBotRecord,
-  _dbFile: DB_FILE,
+  _dbFile: DB_FILE, _read,
 };
