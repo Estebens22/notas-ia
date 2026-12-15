@@ -132,26 +132,17 @@ function mountPanel(app) {
   app.use('/panel', r);
 }
 
-// --- datos de reuniones desde el store ---
+// --- datos de reuniones desde SQLite ---
 function listMeetings() {
-  const db = store._read ? store._read() : JSON.parse(fs.readFileSync(store._dbFile, 'utf8'));
-  const trans = db.transcripts || {};
-  return Object.entries(trans).map(([botId, t]) => ({
-    botId,
-    at: t.at || t.processedAt || null,
-    chars: (t.transcript && t.transcript.length) || (t.transcript && t.transcript.transcript && t.transcript.transcript.length) || 0,
-    summary: typeof t.summary === 'string' ? t.summary : (t.transcript && t.transcript.summary) || '',
-    hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', botId, 'video.mp4')),
-  })).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  return store.listMeetings().map((m) => ({
+    ...m,
+    hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', m.botId, 'video.mp4')),
+  }));
 }
 function getMeeting(botId) {
-  const db = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'store.json'), 'utf8'));
-  const t = (db.transcripts || {})[botId];
-  if (!t) return null;
-  const transcript = typeof t.transcript === 'string' ? t.transcript : (t.transcript && t.transcript.transcript) || '';
-  const summary = typeof t.summary === 'string' ? t.summary : (t.transcript && t.transcript.summary) || '';
-  const actions = Array.isArray(t.actions) ? t.actions : [];
-  return { botId, at: t.at || t.processedAt, transcript, summary, actions, hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', botId, 'video.mp4')) };
+  const m = store.getMeetingFull(botId);
+  if (!m) return null;
+  return { ...m, hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', botId, 'video.mp4')) };
 }
 
 module.exports = { mountPanel, listMeetings, getMeeting };

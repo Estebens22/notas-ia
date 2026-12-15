@@ -1,122 +1,122 @@
 'use strict';
 
-// Persistencia local mínima (JSON en disco) de:
-//  - intenciones de agendamiento (ANTES de crear el bot, para reconciliar)
-//  - bots creados (id devuelto por Recall)
-//  - eventos de webhook procesados (idempotencia: no procesar 2 veces)
-//  - transcripciones recibidas
-//
-// En producción real esto sería una BD + cola; aquí es un store simple
-// pero con la MISMA frontera (persistir intención -> crear -> guardar id).
+// Store sobre SQLite (node:sqlite). Misma interfaz pública que la versión JSON,
+// para no tocar capture/panel/server. Persistencia real, transaccional.
 
-const fs = require('fs');
-const path = require('path');
+const { db } = require('./db');
 
-const DATA_DIR = process.env.RECALL_DATA_DIR || path.join(__dirname, '..', 'data');
-const DB_FILE = path.join(DATA_DIR, 'store.json');
-
-function ensure() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) fs.writeFileSync(DB_FILE, JSON.stringify(_empty(), null, 2));
-}
-
-function _empty() {
-  return { intents: {}, bots: {}, processedEvents: {}, transcripts: {} };
-}
-
-function _read() {
-  ensure();
-  try {
-    return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  } catch {
-    return _empty();
-  }
-}
-
-function _write(db) {
-  ensure();
-  const tmp = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, DB_FILE); // escritura atómica
-}
-
-// Guarda la intención de agendar ANTES de llamar a Recall.
+// --- intenciones ---
 function saveIntent(intentId, intent) {
-  const db = _read();
-  db.intents[intentId] = { ...intent, status: 'pending', createdAt: new Date().toISOString() };
-  _write(db);
-  return db.intents[intentId];
+  db.prepare(`INSERT OR REPLACE INTO intents (id, meeting_url, join_at, status, created_at)
+    VALUES (?, ?, ?, 'pending', ?)`)
+    .run(intentId, intent.meetingUrl || null, intent.joinAt || null, new Date().toISOString());
+  return { id: intentId, ...intent, status: 'pending' };
 }
-
 function getIntent(intentId) {
-  return _read().intents[intentId] || null;
+  return db.prepare('SELECT * FROM intents WHERE id = ?').get(intentId) || null;
 }
-
 function attachBotToIntent(intentId, botId) {
-  const db = _read();
-  if (db.intents[intentId]) {
-    db.intents[intentId].status = 'bot_created';
-    db.intents[intentId].botId = botId;
-  }
-  db.bots[botId] = { intentId, createdAt: new Date().toISOString(), status: 'created' };
-  _write(db);
+  db.prepare("UPDATE intents SET status='bot_created', bot_id=? WHERE id=?").run(botId, intentId);
+  const now = new Date().toISOString();
+  db.prepare(`INSERT INTO meetings (bot_id, created_at, status) VALUES (?, ?, 'created')
+    ON CONFLICT(bot_id) DO UPDATE SET status='created'`).run(botId, now);
 }
-
 function markIntentFailed(intentId, error) {
-  const db = _read();
-  if (db.intents[intentId]) {
-    db.intents[intentId].status = 'failed';
-    db.intents[intentId].error = String(error).slice(0, 500);
-  }
-  _write(db);
+  db.prepare("UPDATE intents SET status='failed', error=? WHERE id=?").run(String(error).slice(0, 500), intentId);
 }
 
-// Idempotencia de webhooks: devuelve true si YA se procesó ese evento.
+// --- idempotencia de webhooks ---
 function alreadyProcessed(eventId) {
   if (!eventId) return false;
-  return Boolean(_read().processedEvents[eventId]);
+  return !!db.prepare('SELECT 1 FROM processed_events WHERE event_id=?').get(eventId);
 }
-
 function markProcessed(eventId, meta = {}) {
-  const db = _read();
-  db.processedEvents[eventId] = { at: new Date().toISOString(), ...meta };
-  _write(db);
+  if (!eventId) return;
+  db.prepare('INSERT OR IGNORE INTO processed_events (event_id, event_type, at) VALUES (?, ?, ?)')
+    .run(eventId, meta.eventType || null, new Date().toISOString());
 }
 
+// --- ciclo de vida / estado ---
 function updateBotStatus(botId, status) {
-  const db = _read();
-  if (!db.bots[botId]) db.bots[botId] = { createdAt: new Date().toISOString() };
-  db.bots[botId].status = status;
-  db.bots[botId].updatedAt = new Date().toISOString();
-  _write(db);
+  const now = new Date().toISOString();
+  db.prepare(`INSERT INTO meetings (bot_id, created_at, status) VALUES (?, ?, ?)
+    ON CONFLICT(bot_id) DO UPDATE SET status=excluded.status`).run(botId, now, status);
 }
-
-function saveTranscript(botId, transcript) {
-  const db = _read();
-  db.transcripts[botId] = { at: new Date().toISOString(), transcript };
-  _write(db);
-}
-
 function getBotRecord(botId) {
-  return _read().bots[botId] || null;
+  return db.prepare('SELECT * FROM meetings WHERE bot_id=?').get(botId) || null;
 }
 
-// Marca/desmarca un accionable de una reunión (checkbox persistente).
+// --- guardar transcripción / resumen / accionables (ATÓMICO, no pisa lo bueno) ---
+// Acepta el mismo objeto que antes: {transcript, summary, actions, recordingId, ...}
+function saveTranscript(botId, data) {
+  const now = new Date().toISOString();
+  const transcript = typeof data.transcript === 'string' ? data.transcript
+    : (data.transcript && data.transcript.transcript) || '';
+  const summary = typeof data.summary === 'string' ? data.summary : '';
+  const actions = Array.isArray(data.actions) ? data.actions : [];
+
+  const tx = db.prepare('BEGIN');
+  try {
+    db.exec('BEGIN');
+    // Asegurar la reunión.
+    db.prepare(`INSERT INTO meetings (bot_id, created_at) VALUES (?, ?)
+      ON CONFLICT(bot_id) DO NOTHING`).run(botId, now);
+    // Nunca pisar un transcript bueno con uno vacío.
+    const prev = db.prepare('SELECT transcript, summary FROM meetings WHERE bot_id=?').get(botId) || {};
+    const finalTranscript = transcript && transcript.length > 1 ? transcript : (prev.transcript || '');
+    // Nunca pisar un resumen bueno con "(no disponible)" o vacío.
+    const summaryOk = summary && !/no disponible/i.test(summary) && summary.length > 10;
+    const finalSummary = summaryOk ? summary : (prev.summary || summary || '');
+
+    db.prepare(`UPDATE meetings SET transcript=?, summary=?, recording_id=?, status='listo', processed_at=? WHERE bot_id=?`)
+      .run(finalTranscript, finalSummary, data.recordingId || null, now, botId);
+
+    // Accionables: solo reemplazar si vienen nuevos (no borrar los que ya hay si llega vacío).
+    if (actions.length) {
+      db.prepare('DELETE FROM actions WHERE bot_id=?').run(botId);
+      const ins = db.prepare('INSERT INTO actions (id, bot_id, text, done, position) VALUES (?, ?, ?, 0, ?)');
+      actions.forEach((a, i) => ins.run(a.id || `a${Date.now()}_${i}`, botId, a.text, i));
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    throw e;
+  }
+}
+
+// Marca/desmarca un accionable (checkbox persistente).
 function toggleAction(botId, actionId, done) {
-  const db = _read();
-  const t = db.transcripts[botId];
-  if (!t || !Array.isArray(t.actions)) return false;
-  const a = t.actions.find((x) => x.id === actionId);
-  if (!a) return false;
-  a.done = !!done;
-  a.doneAt = done ? new Date().toISOString() : null;
-  _write(db);
-  return true;
+  const r = db.prepare('UPDATE actions SET done=?, done_at=? WHERE id=? AND bot_id=?')
+    .run(done ? 1 : 0, done ? new Date().toISOString() : null, actionId, botId);
+  return r.changes > 0;
+}
+
+// --- lectura para el panel ---
+function listMeetings() {
+  const rows = db.prepare('SELECT bot_id, created_at, processed_at, transcript, summary FROM meetings WHERE transcript IS NOT NULL AND transcript != \'\' ORDER BY COALESCE(processed_at, created_at) DESC').all();
+  return rows.map((r) => ({
+    botId: r.bot_id,
+    at: r.processed_at || r.created_at,
+    chars: (r.transcript || '').length,
+    summary: r.summary || '',
+  }));
+}
+function getMeetingFull(botId) {
+  const m = db.prepare('SELECT * FROM meetings WHERE bot_id=?').get(botId);
+  if (!m) return null;
+  const actions = db.prepare('SELECT id, text, done FROM actions WHERE bot_id=? ORDER BY position').all(botId)
+    .map((a) => ({ id: a.id, text: a.text, done: !!a.done }));
+  return {
+    botId: m.bot_id,
+    at: m.processed_at || m.created_at,
+    transcript: m.transcript || '',
+    summary: m.summary || '',
+    actions,
+  };
 }
 
 module.exports = {
   saveIntent, getIntent, attachBotToIntent, markIntentFailed,
   alreadyProcessed, markProcessed, updateBotStatus, saveTranscript, getBotRecord,
-  toggleAction,
-  _dbFile: DB_FILE, _read,
+  toggleAction, listMeetings, getMeetingFull,
 };
