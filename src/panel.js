@@ -97,6 +97,8 @@ function mountPanel(app) {
     const range = req.headers.range;
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', 'video/mp4');
+    // Evita que Cloudflare cachee el video (es privado y rompe el streaming/Range).
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     if (range) {
       const m = /bytes=(\d*)-(\d*)/.exec(range);
       const start = m && m[1] ? parseInt(m[1], 10) : 0;
