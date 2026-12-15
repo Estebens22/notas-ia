@@ -59,34 +59,51 @@ async function getRecordingMediaUrl(botId) {
 }
 
 // Procesa una reunión terminada: descarga -> whisper -> resumen -> store.
+// Resiliente a reinicios: reusa artefactos ya presentes (video/audio/transcript)
+// en vez de rehacerlos. Idempotente.
 async function processFinishedMeeting(botId) {
+  const log = (m) => console.log(`[capture ${botId}] ${m}`);
   const dir = path.join(REC_DIR, botId);
   fs.mkdirSync(dir, { recursive: true });
-
   store.updateBotStatus(botId, 'procesando');
 
-  // 1. media url
-  const { url, recordingId } = await getRecordingMediaUrl(botId);
-
-  // 2. descargar video
   const mp4 = path.join(dir, 'video.mp4');
-  await downloadTo(url, mp4);
-
-  // 3. extraer audio wav 16k mono
   const wav = path.join(dir, 'audio.wav');
-  await run(FFMPEG_BIN, ['-nostdin', '-loglevel', 'error', '-y', '-i', mp4, '-ar', '16000', '-ac', '1', wav]);
-
-  // 4. transcribir con faster-whisper (es)
   const txtOut = path.join(dir, 'transcript.txt');
-  await run(WHISPER_PY, [TRANSCRIBE_SCRIPT, wav, txtOut]);
-  const transcript = fs.existsSync(txtOut) ? fs.readFileSync(txtOut, 'utf8').trim() : '';
 
-  // 5. resumen con IA (claude local headless; si falla, resumen simple)
+  // 1-2. media url + descargar video (si no está ya)
+  let recordingId = null;
+  if (!fs.existsSync(mp4) || fs.statSync(mp4).size < 1000) {
+    const media = await getRecordingMediaUrl(botId);
+    recordingId = media.recordingId;
+    log('descargando video...');
+    await downloadTo(media.url, mp4);
+  } else {
+    log('video ya presente, reuso');
+  }
+
+  // 3. extraer audio (si no está)
+  if (!fs.existsSync(wav) || fs.statSync(wav).size < 1000) {
+    log('extrayendo audio...');
+    await run(FFMPEG_BIN, ['-nostdin', '-loglevel', 'error', '-y', '-i', mp4, '-ar', '16000', '-ac', '1', wav]);
+  }
+
+  // 4. transcribir (si no está)
+  if (!fs.existsSync(txtOut) || fs.statSync(txtOut).size < 2) {
+    log('transcribiendo con faster-whisper...');
+    await run(WHISPER_PY, [TRANSCRIBE_SCRIPT, wav, txtOut]);
+  }
+  const transcript = fs.existsSync(txtOut) ? fs.readFileSync(txtOut, 'utf8').trim() : '';
+  log(`transcripción: ${transcript.length} chars`);
+
+  // 5. resumen con IA (Ollama local; si falla, no bloquea)
+  log('generando resumen con Ollama...');
   let summary = '';
   try {
     summary = await summarize(transcript);
   } catch (e) {
     summary = `(resumen automático no disponible: ${e.message})`;
+    log(`resumen falló: ${e.message}`);
   }
 
   // 6. guardar en store
@@ -105,18 +122,21 @@ async function processFinishedMeeting(botId) {
 
 // Resumen con Ollama local en vps-ai (gratis, qwen2.5:7b).
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434/api/generate';
-const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:7b';
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5:3b';
 
 async function summarize(transcript) {
   if (!transcript || transcript.length < 20) {
     return '(reunión sin voz detectada o transcripción vacía)';
   }
   const prompt = `Eres un asistente que resume reuniones en español. Resume la siguiente reunión con este formato exacto:\n\n**Tema:** (una línea)\n**Puntos clave:**\n- ...\n**Decisiones:**\n- ...\n**Tareas / próximos pasos:**\n- ... (con responsable si se menciona)\n\nSé conciso y fiel a lo dicho. Transcripción:\n\n${transcript.slice(0, 12000)}`;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 240000); // 4 min máx
   const res = await fetch(OLLAMA_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: OLLAMA_MODEL, prompt, stream: false }),
-  });
+    body: JSON.stringify({ model: OLLAMA_MODEL, prompt, stream: false, options: { num_predict: 700 } }),
+    signal: ctrl.signal,
+  }).finally(() => clearTimeout(t));
   if (!res.ok) throw new Error(`ollama ${res.status}`);
   const data = await res.json();
   return (data.response || '').trim();
