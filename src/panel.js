@@ -134,9 +134,13 @@ function mountPanel(app) {
 
 // --- datos de reuniones desde SQLite ---
 function listMeetings() {
+  let stats = {};
+  try { stats = store.actionStats ? store.actionStats() : {}; } catch (_) { stats = {}; }
   return store.listMeetings().map((m) => ({
     ...m,
     hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', m.botId, 'video.mp4')),
+    actionsTotal: (stats[m.botId] || {}).total || 0,
+    actionsPending: (stats[m.botId] || {}).pending || 0,
   }));
 }
 function getMeeting(botId) {

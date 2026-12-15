@@ -104,8 +104,8 @@ function listMeetings() {
 function getMeetingFull(botId) {
   const m = db.prepare('SELECT * FROM meetings WHERE bot_id=?').get(botId);
   if (!m) return null;
-  const actions = db.prepare('SELECT id, text, done FROM actions WHERE bot_id=? ORDER BY position').all(botId)
-    .map((a) => ({ id: a.id, text: a.text, done: !!a.done }));
+  const actions = db.prepare('SELECT id, text, done, done_at FROM actions WHERE bot_id=? ORDER BY position').all(botId)
+    .map((a) => ({ id: a.id, text: a.text, done: !!a.done, doneAt: a.done_at || null }));
   return {
     botId: m.bot_id,
     at: m.processed_at || m.created_at,
@@ -115,8 +115,16 @@ function getMeetingFull(botId) {
   };
 }
 
+// Conteo de accionables por reunión (para el tablero del panel). Solo lectura.
+function actionStats() {
+  const rows = db.prepare('SELECT bot_id, COUNT(*) AS total, SUM(CASE WHEN done=0 THEN 1 ELSE 0 END) AS pending FROM actions GROUP BY bot_id').all();
+  const out = {};
+  rows.forEach((r) => { out[r.bot_id] = { total: Number(r.total) || 0, pending: Number(r.pending) || 0 }; });
+  return out;
+}
+
 module.exports = {
   saveIntent, getIntent, attachBotToIntent, markIntentFailed,
   alreadyProcessed, markProcessed, updateBotStatus, saveTranscript, getBotRecord,
-  toggleAction, listMeetings, getMeetingFull,
+  toggleAction, listMeetings, getMeetingFull, actionStats,
 };
