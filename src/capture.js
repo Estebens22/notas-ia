@@ -103,7 +103,7 @@ async function processFinishedMeeting(botId) {
   const log = (m) => console.log(`[capture ${botId}] ${m}`);
   const dir = path.join(REC_DIR, botId);
   fs.mkdirSync(dir, { recursive: true });
-  store.updateBotStatus(botId, 'procesando');
+  await store.updateBotStatus(botId, "procesando");
 
   const mp4 = path.join(dir, 'video.mp4');
   const wav = path.join(dir, 'audio.wav');
@@ -166,7 +166,7 @@ async function processFinishedMeeting(botId) {
   } catch (e) { log(`accionables falló: ${e.message}`); }
 
   // 6. guardar en store
-  store.saveTranscript(botId, {
+  await store.saveTranscript(botId, {
     recordingId,
     actions, // [{id, text, done:false}]
     transcript,
@@ -175,7 +175,7 @@ async function processFinishedMeeting(botId) {
     audioPath: wav,
     processedAt: new Date().toISOString(),
   });
-  store.updateBotStatus(botId, 'listo');
+  await store.updateBotStatus(botId, "listo");
 
   return { botId, transcriptChars: transcript.length, summary, dir };
 }

@@ -94,7 +94,7 @@ async function go(){
     }
 
     const intentId = crypto.randomUUID();
-    store.saveIntent(intentId, { meetingUrl, joinAt: joinAt || null });
+    await store.saveIntent(intentId, { meetingUrl, joinAt: joinAt || null });
 
     try {
       const bot = await recall.createBot({
@@ -102,10 +102,10 @@ async function go(){
         joinAt: joinAt || undefined,
         metadata: { intent_id: intentId, source: 'digiworld-notas-ia' },
       });
-      store.attachBotToIntent(intentId, bot.id);
+      await store.attachBotToIntent(intentId, bot.id);
       return res.status(201).json({ intent_id: intentId, bot_id: bot.id, status: bot.status_changes ? 'scheduled' : 'created', bot });
     } catch (err) {
-      store.markIntentFailed(intentId, err.message);
+      await store.markIntentFailed(intentId, err.message);
       if (err.ambiguous) {
         // Conexión ambigua: NO reintentar a ciegas; dejar intención para reconciliar.
         return res.status(502).json({ error: 'conexión ambigua al crear el bot; intención guardada para reconciliar', intent_id: intentId });
@@ -116,7 +116,7 @@ async function go(){
 
   app.get('/api/bots/:id', async (req, res) => {
     const botId = req.params.id;
-    const rec = store.getBotRecord(botId);
+    const rec = await store.getBotRecord(botId);
     try {
       const bot = await recall.getBot(botId);
       return res.json({ bot, local: rec });
@@ -127,7 +127,7 @@ async function go(){
 
   // Webhook de Recall: verificar firma con cuerpo crudo, responder 2xx rápido,
   // procesar idempotente, y encolar trabajo durable (aquí: inline simple).
-  app.post('/webhooks/recall', (req, res) => {
+  app.post('/webhooks/recall', async (req, res) => {
     const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
     const result = verifyWebhook({ rawBody, headers: req.headers, secret: config.webhookSecret });
     if (!result.ok) {
@@ -143,14 +143,14 @@ async function go(){
     const eventType = event.event || event.type || 'unknown';
 
     // Idempotencia ANTES de efectos.
-    if (store.alreadyProcessed(eventId)) {
+    if (await store.alreadyProcessed(eventId)) {
       return res.status(200).json({ ok: true, duplicate: true });
     }
 
     // Responder 2xx rápido; procesar (aquí inline, en prod -> cola).
     try {
-      handleEvent(eventType, event);
-      store.markProcessed(eventId, { eventType });
+      await handleEvent(eventType, event);
+      await store.markProcessed(eventId, { eventType });
     } catch (e) {
       console.warn(`[webhook] error procesando ${eventType}: ${e.message}`);
       // Aún así devolvemos 200 para no provocar reintentos infinitos si es bug nuestro;
@@ -163,7 +163,7 @@ async function go(){
 }
 
 // Procesa un evento de Recall. Fuente de verdad del ciclo de vida = status webhooks.
-function handleEvent(eventType, event) {
+async function handleEvent(eventType, event) {
   const data = event.data || {};
   const botId = data.bot_id || (data.bot && data.bot.id) || null;
 
@@ -173,12 +173,12 @@ function handleEvent(eventType, event) {
     case 'bot.in_call_recording':
     case 'bot.done': {
       const status = (data.status && data.status.code) || eventType;
-      if (botId) store.updateBotStatus(botId, status);
+      if (botId) await store.updateBotStatus(botId, status);
       break;
     }
     case 'recording.done': {
       if (botId) {
-        store.updateBotStatus(botId, 'recording_done');
+        await store.updateBotStatus(botId, 'recording_done');
         // Dispara captura propia: descargar media -> Whisper -> resumen -> store.
         // Async (no bloquea el 2xx del webhook). En prod real iría a una cola.
         capture.processFinishedMeeting(botId)
@@ -190,12 +190,12 @@ function handleEvent(eventType, event) {
     case 'transcript.done': {
       // La transcripción quedó lista; aquí se descargaría/persistiría el media expirante.
       const transcriptUrl = data.transcript && data.transcript.download_url;
-      if (botId) store.saveTranscript(botId, { transcriptUrl: transcriptUrl || null, raw: data });
+      if (botId) await store.saveTranscript(botId, { transcriptUrl: transcriptUrl || null, raw: data });
       break;
     }
     default:
       // Otros eventos: registrar estado si hay botId.
-      if (botId) store.updateBotStatus(botId, eventType);
+      if (botId) await store.updateBotStatus(botId, eventType);
   }
 }
 

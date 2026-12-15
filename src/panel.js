@@ -49,9 +49,9 @@ function mountPanel(app) {
   r.use(express.urlencoded({ extended: true }));
 
   r.get('/login', (req, res) => res.type('html').send(views.login()));
-  r.post('/login', (req, res) => {
+  r.post('/login', async (req, res) => {
     const { email, password } = req.body || {};
-    const user = auth.getUser(email);
+    const user = await auth.getUser(email);
     if (!user || !auth.verifyPassword(password || '', user.password)) {
       return res.type('html').send(views.login('Correo o contraseña incorrectos.'));
     }
@@ -64,17 +64,17 @@ function mountPanel(app) {
   r.get('/forgot', (_req, res) => res.type('html').send(views.forgot()));
   r.post('/forgot', async (req, res) => {
     const email = (req.body && req.body.email) || '';
-    const token = auth.createResetToken(email);
+    const token = await auth.createResetToken(email);
     if (token) await sendResetEmail(email, `${PUBLIC}/panel/reset?token=${token}`);
     // Respuesta idéntica exista o no (no filtra usuarios).
     res.type('html').send(views.forgot(null, 'Si el correo existe, te enviamos un enlace para restablecer la contraseña.'));
   });
 
   r.get('/reset', (req, res) => res.type('html').send(views.reset(req.query.token || '')));
-  r.post('/reset', (req, res) => {
+  r.post('/reset', async (req, res) => {
     const { token, password } = req.body || {};
     if (!password || password.length < 6) return res.type('html').send(views.reset(token, 'La contraseña debe tener al menos 6 caracteres.'));
-    const ok = auth.consumeResetToken(token, password);
+    const ok = await auth.consumeResetToken(token, password);
     if (!ok) return res.type('html').send(views.reset(token, 'El enlace expiró o no es válido. Solicita uno nuevo.'));
     res.type('html').send(views.resetDone());
   });
@@ -132,19 +132,16 @@ function mountPanel(app) {
   app.use('/panel', r);
 }
 
-// --- datos de reuniones desde SQLite ---
-function listMeetings() {
-  let stats = {};
-  try { stats = store.actionStats ? store.actionStats() : {}; } catch (_) { stats = {}; }
-  return store.listMeetings().map((m) => ({
+// --- datos de reuniones desde Postgres ---
+async function listMeetings() {
+  const rows = await store.listMeetings();
+  return rows.map((m) => ({
     ...m,
     hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', m.botId, 'video.mp4')),
-    actionsTotal: (stats[m.botId] || {}).total || 0,
-    actionsPending: (stats[m.botId] || {}).pending || 0,
   }));
 }
-function getMeeting(botId) {
-  const m = store.getMeetingFull(botId);
+async function getMeeting(botId) {
+  const m = await store.getMeetingFull(botId);
   if (!m) return null;
   return { ...m, hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', botId, 'video.mp4')) };
 }

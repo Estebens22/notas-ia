@@ -7,19 +7,9 @@
 // Solo Esteban por ahora; multiusuario queda listo para crecer.
 
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
+const { query } = require('./db');
 
-const DATA_DIR = process.env.RECALL_DATA_DIR || path.join(__dirname, '..', 'data');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const JWT_SECRET = process.env.PANEL_JWT_SECRET || 'cambiar-en-prod-' + require('os').hostname();
-
-function ensure() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(USERS_FILE)) fs.writeFileSync(USERS_FILE, JSON.stringify({ users: {}, resets: {} }, null, 2));
-}
-function readDb() { ensure(); try { return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')); } catch { return { users: {}, resets: {} }; } }
-function writeDb(db) { ensure(); const tmp = `${USERS_FILE}.tmp`; fs.writeFileSync(tmp, JSON.stringify(db, null, 2)); fs.renameSync(tmp, USERS_FILE); }
 
 // --- password hashing (scrypt) ---
 function hashPassword(pw) {
@@ -34,20 +24,20 @@ function verifyPassword(pw, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(test));
 }
 
-// --- usuarios ---
-function createUser(email, password, name) {
-  const db = readDb();
+// --- usuarios (Postgres) ---
+async function createUser(email, password, name) {
   const key = email.toLowerCase().trim();
-  db.users[key] = { email: key, name: name || key, password: hashPassword(password), createdAt: new Date().toISOString() };
-  writeDb(db);
-  return { email: key, name: db.users[key].name };
+  await query(`INSERT INTO users (email, name, password) VALUES ($1,$2,$3)
+    ON CONFLICT (email) DO UPDATE SET name=$2, password=$3`, [key, name || key, hashPassword(password)]);
+  return { email: key, name: name || key };
 }
-function getUser(email) { return readDb().users[(email || '').toLowerCase().trim()] || null; }
-function setPassword(email, password) {
-  const db = readDb(); const key = email.toLowerCase().trim();
-  if (!db.users[key]) return false;
-  db.users[key].password = hashPassword(password);
-  writeDb(db); return true;
+async function getUser(email) {
+  const r = await query('SELECT * FROM users WHERE email=$1', [(email || '').toLowerCase().trim()]);
+  return r.rows[0] || null;
+}
+async function setPassword(email, password) {
+  const r = await query('UPDATE users SET password=$1 WHERE email=$2', [hashPassword(password), email.toLowerCase().trim()]);
+  return r.rowCount > 0;
 }
 
 // --- JWT (HS256 minimal, sin dependencias) ---
@@ -70,23 +60,21 @@ function verifyToken(token) {
   } catch { return null; }
 }
 
-// --- reset de contraseña ---
-function createResetToken(email) {
-  const db = readDb(); const key = email.toLowerCase().trim();
-  if (!db.users[key]) return null; // no revelar si existe o no (el server responde igual)
+// --- reset de contraseña (Postgres) ---
+async function createResetToken(email) {
+  const key = email.toLowerCase().trim();
+  const u = await query('SELECT 1 FROM users WHERE email=$1', [key]);
+  if (!u.rowCount) return null; // no revelar si existe
   const token = crypto.randomBytes(32).toString('hex');
-  db.resets[token] = { email: key, exp: Date.now() + 3600 * 1000 }; // 1h
-  writeDb(db);
+  await query('INSERT INTO resets (token, email, expires_at) VALUES ($1,$2,$3)', [token, key, Date.now() + 3600 * 1000]);
   return token;
 }
-function consumeResetToken(token, newPassword) {
-  const db = readDb();
-  const r = db.resets[token];
-  if (!r || r.exp < Date.now()) return false;
-  if (!db.users[r.email]) return false;
-  db.users[r.email].password = hashPassword(newPassword);
-  delete db.resets[token];
-  writeDb(db);
+async function consumeResetToken(token, newPassword) {
+  const r = await query('SELECT * FROM resets WHERE token=$1', [token]);
+  const row = r.rows[0];
+  if (!row || Number(row.expires_at) < Date.now()) return false;
+  await query('UPDATE users SET password=$1 WHERE email=$2', [hashPassword(newPassword), row.email]);
+  await query('DELETE FROM resets WHERE token=$1', [token]);
   return true;
 }
 
