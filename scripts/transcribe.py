@@ -8,17 +8,24 @@ def main():
         print("uso: transcribe.py <audio> <out.txt>", file=sys.stderr)
         sys.exit(2)
     audio, out = sys.argv[1], sys.argv[2]
+    # out.json (si se pasa) guarda segmentos con tiempos para diarización.
+    out_json = sys.argv[3] if len(sys.argv) > 3 else None
     from faster_whisper import WhisperModel
-    # 'small' es rápido y suficiente para reuniones en español; 'medium' si se requiere más precisión.
     model = WhisperModel("small", device="cpu", compute_type="int8")
     segments, info = model.transcribe(audio, language="es", vad_filter=True)
-    lines = []
+    import json
+    lines, segs = [], []
     for seg in segments:
-        lines.append(seg.text.strip())
+        t = seg.text.strip()
+        lines.append(t)
+        segs.append({"start": round(seg.start, 2), "end": round(seg.end, 2), "text": t})
     text = "\n".join(lines).strip()
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
-    print(f"ok: {len(text)} chars, duracion {info.duration:.0f}s")
+    if out_json:
+        with open(out_json, "w", encoding="utf-8") as f:
+            json.dump(segs, f, ensure_ascii=False)
+    print(f"ok: {len(text)} chars, duracion {info.duration:.0f}s, {len(segs)} segmentos")
 
 if __name__ == "__main__":
     main()

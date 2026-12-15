@@ -80,6 +80,22 @@ function mountPanel(app) {
   });
 
   // --- zona autenticada ---
+  // Logo oficial Digiworld (público, sin auth, para el header).
+  r.get('/logo.png', (_req, res) => {
+    const f = path.join(__dirname, '..', 'public', 'digiworld-logo.png');
+    if (!fs.existsSync(f)) return res.status(404).end();
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    fs.createReadStream(f).pipe(res);
+  });
+
+  // Marcar/desmarcar accionable (checkbox persistente).
+  r.post('/api/action', auth.requireAuth, express.json(), (req, res) => {
+    const { botId, actionId, done } = req.body || {};
+    const ok = store.toggleAction(botId, actionId, done);
+    res.json({ ok });
+  });
+
   r.get('/', auth.requireAuth, (req, res) => res.type('html').send(views.dashboard(req.user, listMeetings())));
   r.get('/api/meetings', auth.requireAuth, (_req, res) => res.json(listMeetings()));
   r.get('/r/:botId', auth.requireAuth, (req, res) => {
@@ -134,7 +150,8 @@ function getMeeting(botId) {
   if (!t) return null;
   const transcript = typeof t.transcript === 'string' ? t.transcript : (t.transcript && t.transcript.transcript) || '';
   const summary = typeof t.summary === 'string' ? t.summary : (t.transcript && t.transcript.summary) || '';
-  return { botId, at: t.at || t.processedAt, transcript, summary, hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', botId, 'video.mp4')) };
+  const actions = Array.isArray(t.actions) ? t.actions : [];
+  return { botId, at: t.at || t.processedAt, transcript, summary, actions, hasVideo: fs.existsSync(path.join(__dirname, '..', 'data', 'recordings', botId, 'video.mp4')) };
 }
 
 module.exports = { mountPanel, listMeetings, getMeeting };

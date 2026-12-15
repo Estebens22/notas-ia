@@ -4,14 +4,10 @@
 //  Violeta IA #6D4AFF · Mandarina personas #FF7A3C · crema #FBF7F0
 //  Plus Jakarta Sans · mascota Digi · tagline "Tú + IA" · tono cálido.
 
-// Mascota Digi (fantasmita violeta con antenita mandarina) como SVG inline.
-const DIGI = `<svg viewBox="0 0 64 72" width="34" height="38" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-<path d="M12 44c-2 0-2-18 2-26C18 8 25 4 32 4s14 4 18 14c4 8 4 26 2 26-2 0-3-3-5-3s-3 4-5 4-3-4-5-4-3 4-5 4-3-4-5-4-3 3-5 3z" fill="#6D4AFF"/>
-<circle cx="25" cy="30" r="4.6" fill="#fff"/><circle cx="39" cy="30" r="4.6" fill="#fff"/>
-<circle cx="26" cy="31" r="2.3" fill="#1E1B2E"/><circle cx="40" cy="31" r="2.3" fill="#1E1B2E"/>
-<path d="M32 4c0-3 1-4 2-4" stroke="#FF7A3C" stroke-width="3" fill="none" stroke-linecap="round"/>
-<circle cx="35" cy="0" r="3" fill="#FF7A3C"/>
-</svg>`;
+// Logo oficial de Digiworld (isotipo naranja de digiworld.com.co).
+const LOGO = `<img src="/panel/logo.png" alt="Digiworld" width="34" height="34" style="display:block">`;
+// Alias para compatibilidad con el resto de las vistas.
+const DIGI = LOGO;
 
 function layout(title, bodyInner, { auth = false, user = null, bare = false } = {}) {
   return `<!doctype html><html lang="es"><head>
@@ -35,7 +31,8 @@ body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;background:
 a{color:var(--violeta);text-decoration:none}
 .wrap{max-width:920px;margin:0 auto;padding:1.2rem 1.2rem 3rem}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:1rem;max-width:920px;margin:0 auto;padding:1.1rem 1.2rem}
-.logo{display:flex;align-items:center;gap:.55rem;font-weight:800;font-size:1.3rem;letter-spacing:-.02em}
+.logo{display:flex;align-items:center;gap:.5rem;font-weight:800;font-size:1.25rem;letter-spacing:-.02em}
+.logo img{border-radius:8px}
 .logo b{color:var(--tinta)}
 .logo .sub{color:var(--gris);font-size:.82rem;font-weight:600}
 .who{color:var(--gris);font-size:.85rem;display:flex;align-items:center;gap:.5rem}
@@ -48,7 +45,8 @@ a{color:var(--violeta);text-decoration:none}
 .card{background:var(--card);border-radius:22px;padding:1.8rem;box-shadow:var(--shadow);border:1px solid var(--line)}
 .auth-card{max-width:410px;margin:2.5rem auto}
 .auth-head{text-align:center;margin-bottom:1.3rem}
-.auth-head .digi{display:inline-flex;background:var(--vsoft);border-radius:18px;padding:.7rem;margin-bottom:.7rem}
+.auth-head .digi{display:inline-flex;background:var(--msoft);border-radius:18px;padding:.8rem;margin-bottom:.7rem}
+.auth-head .digi img{width:44px;height:44px}
 label{display:block;font-weight:600;font-size:.82rem;margin:.95rem 0 .35rem;color:var(--tinta)}
 input{width:100%;padding:.9rem 1rem;border:1.6px solid var(--line);border-radius:14px;font-size:1rem;font-family:inherit;background:#fdfcff;transition:border-color .15s,box-shadow .15s}
 input:focus{outline:none;border-color:var(--violeta);box-shadow:0 0 0 4px rgba(109,74,255,.12)}
@@ -74,7 +72,27 @@ h2{font-size:1.08rem;margin:1.6rem 0 .6rem;display:flex;align-items:center;gap:.
 video{width:100%;border-radius:16px;margin:.5rem 0;background:#000;box-shadow:var(--shadow)}
 .back{display:inline-flex;align-items:center;gap:.35rem;color:var(--gris);font-weight:600;font-size:.9rem;margin-bottom:.9rem}
 .empty{text-align:center;padding:3.2rem 1.2rem}
-.empty .digi{background:var(--vsoft);border-radius:20px;padding:1rem;display:inline-flex;margin-bottom:1rem}
+.empty .digi{background:var(--msoft);border-radius:20px;padding:1rem;display:inline-flex;margin-bottom:1rem}
+.empty .digi img{width:40px;height:40px}
+/* Accionables con checkbox */
+.actions{list-style:none;margin:.4rem 0}
+.action{display:flex;align-items:flex-start;gap:.7rem;background:#fff;border:1px solid var(--line);border-radius:14px;padding:.9rem 1rem;margin:.5rem 0;cursor:pointer;transition:background .12s,border-color .12s}
+.action:hover{border-color:var(--violeta)}
+.action.done{background:#f3f6f3;border-color:#d7ead9}
+.action.done .atext{text-decoration:line-through;color:var(--gris)}
+.action .box{flex:0 0 auto;width:24px;height:24px;border-radius:7px;border:2px solid var(--violeta);display:flex;align-items:center;justify-content:center;font-size:.9rem;color:#fff;transition:background .12s;margin-top:1px}
+.action.done .box{background:#2bb673;border-color:#2bb673}
+.atext{flex:1;font-size:.95rem;line-height:1.5}
+/* Transcripción con hablantes */
+.turn{margin:.8rem 0}
+.spk{font-weight:700;color:var(--violeta);font-size:.85rem;display:block;margin-bottom:.1rem}
+.spk.b{color:var(--mandarina)}
+/* Responsive */
+@media(max-width:560px){
+ .wrap{padding:1rem .9rem 2.5rem}.topbar{padding:.9rem}.card{padding:1.3rem;border-radius:18px}
+ h1{font-size:1.35rem}.logo{font-size:1.1rem}.meeting{padding:1rem}
+ .summary,.transcript{padding:1.1rem}
+}
 .empty h3{font-size:1.15rem;margin-bottom:.4rem}
 .foot{text-align:center;color:var(--gris);font-size:.78rem;padding:2rem 0 .5rem}
 .foot b{color:var(--violeta)}
@@ -171,20 +189,53 @@ function dashboard(user, meetings){
   </div>`, {auth:true,user});
 }
 
+// Renderiza la transcripción detectando líneas "Hablante:" para resaltarlas.
+function renderTranscript(text){
+  if(!text) return '(sin transcripción)';
+  const lines = esc(text).split('\n');
+  let html = '', idx = 0, speakers = {};
+  for(const ln of lines){
+    const m = ln.match(/^([A-ZÁÉÍÓÚÑ][\wáéíóúñ. ]{1,40}):$/);
+    if(m){ const name=m[1]; if(!(name in speakers)){speakers[name]=idx++;} const cls=speakers[name]%2?'b':''; html+=`<div class="turn"><span class="spk ${cls}">${name}</span>`; }
+    else if(ln.trim()){ html+=`${ln} `; }
+  }
+  return html || esc(text);
+}
+
+function actionsBlock(m){
+  if(!m.actions || !m.actions.length) return '';
+  const items = m.actions.map((a)=>`
+   <li class="action ${a.done?'done':''}" data-id="${a.id}" onclick="toggleAction(this)">
+    <span class="box">${a.done?'✓':''}</span><span class="atext">${esc(a.text)}</span>
+   </li>`).join('');
+  return `<h2>✅ Accionables</h2><p class="muted" style="margin:-.3rem 0 .5rem">Marca cada acción cuando la ejecutes. Se guarda automáticamente.</p>
+   <ul class="actions">${items}</ul>`;
+}
+
 function meetingDetail(user, m){
+  const script = `<script>
+  async function toggleAction(el){
+    const done = !el.classList.contains('done');
+    el.classList.toggle('done', done);
+    el.querySelector('.box').textContent = done ? '✓' : '';
+    try{ await fetch('/panel/api/action',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({botId:'${m.botId}',actionId:el.dataset.id,done})}); }
+    catch(e){ el.classList.toggle('done', !done); el.querySelector('.box').textContent = !done?'✓':''; }
+  }
+  </script>`;
   return layout('Reunión', `<div class="wrap">
    <a class="back" href="/panel">← Mis reuniones</a>
    <h1>${m.at?new Date(m.at).toLocaleString('es-CO',{dateStyle:'full',timeStyle:'short'}):'Reunión'}</h1>
-   <p class="sub-h">Grabación, transcripción y resumen generado con IA.</p>
+   <p class="sub-h">Grabación, transcripción, resumen y accionables.</p>
    ${m.hasVideo
      ? `<video controls preload="metadata" playsinline src="/panel/media/${m.botId}/video.mp4"></video>`
      : `<div class="novid">El video de esta reunión aún no está disponible.</div>`}
    ${m.summary
      ? `<h2>📋 Resumen e insights</h2><div class="summary">${richSummary(m.summary)}</div>`
      : `<h2>📋 Resumen</h2><p class="muted">El resumen todavía se está generando.</p>`}
+   ${actionsBlock(m)}
    <h2>🎙️ Transcripción completa</h2>
-   <div class="transcript">${esc(m.transcript)||'(sin transcripción)'}</div>
-  </div>`, {auth:true,user});
+   <div class="transcript">${renderTranscript(m.transcript)}</div>
+  </div>${script}`, {auth:true,user});
 }
 
 function notFound(user){

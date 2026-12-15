@@ -101,8 +101,22 @@ function getBotRecord(botId) {
   return _read().bots[botId] || null;
 }
 
+// Marca/desmarca un accionable de una reunión (checkbox persistente).
+function toggleAction(botId, actionId, done) {
+  const db = _read();
+  const t = db.transcripts[botId];
+  if (!t || !Array.isArray(t.actions)) return false;
+  const a = t.actions.find((x) => x.id === actionId);
+  if (!a) return false;
+  a.done = !!done;
+  a.doneAt = done ? new Date().toISOString() : null;
+  _write(db);
+  return true;
+}
+
 module.exports = {
   saveIntent, getIntent, attachBotToIntent, markIntentFailed,
   alreadyProcessed, markProcessed, updateBotStatus, saveTranscript, getBotRecord,
+  toggleAction,
   _dbFile: DB_FILE, _read,
 };

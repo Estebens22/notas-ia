@@ -110,4 +110,34 @@ async function listBots(params = {}) {
   return recallFetch(`/bot/${qs ? `?${qs}` : ''}`, { method: 'GET' });
 }
 
-module.exports = { createBot, getBot, listBots, recallFetch };
+// Saca los turnos de hablante del transcript de Recall: [{speaker, start, end}]
+// con tiempos RELATIVOS al inicio de la grabación. El texto de Recall puede ser
+// malo (captions en otro idioma), pero el participante + tiempos son fiables.
+async function getTranscriptSegments(botId) {
+  const bot = await getBot(botId);
+  const rec = (bot.recordings || [])[0];
+  if (!rec) return [];
+  const sc = rec.media_shortcuts && rec.media_shortcuts.transcript;
+  const tid = sc && sc.id;
+  if (!tid) return [];
+  // Obtener el recurso transcript con los segmentos.
+  const data = await recallFetch(`/transcript/${encodeURIComponent(tid)}/`, { method: 'GET' });
+  const segments = (data && data.data && data.data.transcript) || data.transcript || data.segments || [];
+  // base absoluta = inicio de la grabación (primer segmento)
+  let base = null;
+  const turns = [];
+  for (const seg of segments) {
+    const name = (seg.participant && seg.participant.name) || (seg.speaker) || 'Participante';
+    const words = seg.words || [];
+    if (!words.length) continue;
+    const s0 = words[0].start_timestamp;
+    const sN = words[words.length - 1].end_timestamp;
+    const sAbs = (s0 && (s0.relative != null ? s0.relative : s0.absolute)) ;
+    const eAbs = (sN && (sN.relative != null ? sN.relative : sN.absolute));
+    if (sAbs == null) continue;
+    turns.push({ speaker: name, start: Number(sAbs), end: Number(eAbs != null ? eAbs : sAbs) });
+  }
+  return turns;
+}
+
+module.exports = { createBot, getBot, listBots, recallFetch, getTranscriptSegments };
