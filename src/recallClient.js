@@ -84,10 +84,17 @@ async function createBot({ meetingUrl, joinAt, botName, metadata }) {
   const recording_config = {
     transcript: {
       provider: {
-        // Transcripción por captions de la reunión (nativa, sin proveedor externo).
+        // Transcripción por captions de la reunión (nativa). El texto bueno lo pone
+        // Whisper después; de aquí usamos el timeline de hablantes (diarización).
         meeting_captions: {},
       },
     },
+    video_mixed_mp4: {},
+    // speaker_view: la pantalla compartida toma el rol principal automáticamente.
+    video_mixed_layout: 'speaker_view',
+    // 'beside': las cámaras al lado, sin tapar la pantalla compartida (slides/código).
+    video_mixed_participant_video_when_screenshare: 'beside',
+    start_recording_on: 'participant_join',
   };
   const body = {
     meeting_url: meetingUrl,
@@ -96,6 +103,13 @@ async function createBot({ meetingUrl, joinAt, botName, metadata }) {
   };
   if (joinAt) body.join_at = joinAt; // ISO-8601; para "unirse ya" se omite
   if (metadata) body.metadata = metadata;
+  // Imagen de marca que el bot muestra como cámara (en reunión).
+  if (config.botImageB64) {
+    body.automatic_video_output = {
+      in_call_recording: { kind: 'jpeg', b64_data: config.botImageB64 },
+      in_call_not_recording: { kind: 'jpeg', b64_data: config.botImageB64 },
+    };
+  }
 
   // create_bot NO es idempotente -> idempotent:false (el server reconcilia por intención)
   return recallFetch('/bot/', { method: 'POST', body, idempotent: false });

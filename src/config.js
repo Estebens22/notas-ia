@@ -5,6 +5,8 @@
 // Todas las credenciales entran por entorno; nada hardcodeado.
 
 require('dotenv').config();
+const path = require('path');
+const fs = require('fs');
 
 function required(name, { allowMissingInSmoke = false } = {}) {
   const v = process.env[name];
@@ -39,6 +41,15 @@ const config = {
   port: parseInt(process.env.PORT || '8130', 10),
   // Transcripción Recall nativa por defecto (sin proveedor externo)
   botName: process.env.RECALL_BOT_NAME || 'Notas IA (Digiworld)',
+  // Imagen que muestra el bot como cámara en la reunión (brand Digiworld).
+  botImagePath: process.env.RECALL_BOT_IMAGE || path.join(__dirname, '..', 'public', 'notetaker.jpg'),
 };
+
+// Carga la imagen del bot como base64 (una vez), si existe.
+try {
+  if (config.botImagePath && fs.existsSync(config.botImagePath)) {
+    config.botImageB64 = fs.readFileSync(config.botImagePath).toString('base64');
+  }
+} catch (_) { /* opcional */ }
 
 module.exports = { config };
